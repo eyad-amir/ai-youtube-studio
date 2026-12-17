@@ -1,0 +1,41 @@
+# Secrets & credentials (NEVER commit)
+.env
+.env.local
+*.secret
+client_secrets.json
+client_secret*.json
+token.json
+credentials.enc
+.keyfile
+data/secrets/
+
+# Local runtime data & database
+data/
+projects/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Node / Frontend
+frontend/node_modules/
+frontend/dist/
+npm-debug.log*
+
+# Media & temporary render artifacts
+*.mp4
+*.mkv
+*.wav
+*.mp3
+*.tmp
+logs/
