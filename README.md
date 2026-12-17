@@ -38,3 +38,7 @@ Keep the listener on loopback. Anyone with local process access can call the API
 ## Development
 
 Build the frontend first. From the repository root run `.venv\Scripts\python -m pytest backend/tests -q`. See [contributing](CONTRIBUTING.md), [test report](TEST_REPORT.md) and [roadmap](ROADMAP.md).
+
+## License
+
+Source code in this repository is released under the [MIT License](LICENSE). Third-party packages and runtime binaries fetched during setup (such as FFmpeg via `imageio-ffmpeg` and `edge-tts`) remain under their respective upstream licenses.
