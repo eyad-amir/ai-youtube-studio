@@ -7,6 +7,7 @@ export const StrategyPage: React.FC<{ recommendations: any[]; onRefresh: () => v
   recommendations, onRefresh, onNavigate
 }) => {
   const [loading, setLoading] = useState(false);
+  const [language, setLanguage] = useState("en");
   const [selected, setSelected] = useState<number[]>([]);
   const [msg, setMsg] = useState('');
 
@@ -25,6 +26,7 @@ export const StrategyPage: React.FC<{ recommendations: any[]; onRefresh: () => v
 
   const handleDecide = async (id: number, status: string) => {
     await api.decideRecommendation(id, status);
+    setSelected(prev => prev.filter(x => x !== id));
     onRefresh();
   };
 
@@ -32,9 +34,9 @@ export const StrategyPage: React.FC<{ recommendations: any[]; onRefresh: () => v
     if (!selected.length) return;
     setLoading(true);
     try {
-      await api.enqueueBatch(selected, 'en', 'auto');
+      const queued = await api.enqueueBatch(selected, language, 'auto');
       setSelected([]);
-      setMsg(`Queued ${selected.length} video project(s) for sequential production!`);
+      setMsg(`Queued ${queued.length} video project(s) for sequential production!`);
       onRefresh();
     } catch (e: any) {
       setMsg(e.message);
@@ -52,9 +54,12 @@ export const StrategyPage: React.FC<{ recommendations: any[]; onRefresh: () => v
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h3 className="text-xl font-bold">Intelligent Content Strategy & Ranked Opportunities</h3>
-          <p className="text-xs text-slate-500">12-factor opportunity scoring grounded in your actual channel data. Scores are evidence-based guides, never guaranteed views.</p>
+          <p className="text-xs text-slate-500">Generate fresh ideas to rank by dated uploads, median daily views and available subscriber conversion. Scores are heuristics.</p>
         </div>
         <div className="flex gap-2">
+          <select className="input" aria-label="Batch narration language" value={language} onChange={e => setLanguage(e.target.value)}>
+            <option value="en">English</option><option value="ar-EG">مصري</option><option value="ar-SA">فصحى</option>
+          </select>
           {selected.length > 0 && (
             <button onClick={handleBatchProduce} disabled={loading} className="btn-primary bg-emerald-600 hover:bg-emerald-500">
               <Layers className="h-4 w-4" /> Queue Batch Production ({selected.length})
@@ -75,6 +80,7 @@ export const StrategyPage: React.FC<{ recommendations: any[]; onRefresh: () => v
               <div className="flex items-start gap-3">
                 <input
                   type="checkbox"
+                  disabled={r.status !== "approved"} aria-label={"Select " + r.title}
                   checked={selected.includes(r.id)}
                   onChange={() => toggleSelect(r.id)}
                   className="mt-1 h-4 w-4 accent-sky-500"
@@ -101,21 +107,25 @@ export const StrategyPage: React.FC<{ recommendations: any[]; onRefresh: () => v
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs bg-slate-50 dark:bg-slate-950/60 p-3 rounded-lg">
               <div><strong>Opening Hook:</strong> {r.opening_hook}</div>
               <div><strong>Thumbnail Concept:</strong> {r.thumbnail_concept}</div>
+              <details><summary className="cursor-pointer">Score components · 0–100</summary>
+                {Object.entries(r.score_breakdown || {}).map(([key,value]) => <div key={key}>{key.replace(/_/g,' ')} · {String(value)}</div>)}
+              </details>
               <div><strong>Supporting Evidence:</strong> {(r.supporting_evidence || []).join(' • ')}</div>
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               <span className="text-xs text-slate-500">Template: {r.recommended_template} • Effort: {r.estimated_effort} • Status: <strong>{r.status}</strong></span>
               <div className="flex gap-2">
-                <button onClick={() => handleDecide(r.id, 'approved')} className="btn-secondary text-emerald-500"><Check className="h-3.5 w-3.5" /> Approve</button>
-                <button onClick={() => handleDecide(r.id, 'rejected')} className="btn-secondary text-rose-500"><X className="h-3.5 w-3.5" /> Reject</button>
+                <button disabled={r.status === "in_production"} onClick={() => handleDecide(r.id, 'approved')} className="btn-secondary text-emerald-500"><Check className="h-3.5 w-3.5" /> Approve</button>
+                <button disabled={r.status === "in_production"} onClick={() => handleDecide(r.id, 'rejected')} className="btn-secondary text-rose-500"><X className="h-3.5 w-3.5" /> Reject</button>
                 <button
                   onClick={async () => {
-                    await api.enqueueBatch([r.id], 'en', 'auto');
+                    const queued = await api.enqueueBatch([r.id], language, 'auto').catch(error => {setMsg(String(error)); return [];});
+                    if (!queued.length) return;
                     onRefresh();
                     onNavigate('automation');
                   }}
-                  className="btn-primary"
+                  disabled={r.status !== "approved"} title="Approve this topic before producing" className="btn-primary disabled:opacity-40"
                 >
                   <Play className="h-3.5 w-3.5" /> Produce Now
                 </button>

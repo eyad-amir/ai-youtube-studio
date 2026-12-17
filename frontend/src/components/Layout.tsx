@@ -58,8 +58,8 @@ export const Layout: React.FC<LayoutProps> = ({
   const isStopped = automationStatus?.emergency_stopped || automationStatus?.paused;
 
   return (
-    <div dir={lang === 'ar' ? 'rtl' : 'ltr'} className="min-h-screen flex bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
-      <aside className="w-64 shrink-0 border-e border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/95 flex flex-col">
+    <div dir={lang === 'ar' ? 'rtl' : 'ltr'} className="min-h-screen flex flex-col md:flex-row bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+      <aside className="w-full md:w-64 shrink-0 border-e border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/95 flex flex-col">
         <div className="p-4 border-b border-slate-200 dark:border-slate-800">
           <div className="flex items-center gap-2.5">
             <div className="h-9 w-9 rounded-lg bg-gradient-to-br from-sky-500 to-indigo-600 flex items-center justify-center text-white font-bold">
@@ -72,14 +72,14 @@ export const Layout: React.FC<LayoutProps> = ({
           </div>
         </div>
 
-        <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
+        <nav className="flex md:block md:flex-1 p-3 md:space-y-1 overflow-x-auto">
           {NAV_ITEMS.map(({ id, icon: Icon }) => {
             const active = page === id;
             return (
               <button
-                key={id}
+                key={id} aria-current={active ? "page" : undefined}
                 onClick={() => setPage(id)}
-                className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition ${
+                className={`shrink-0 md:w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition ${
                   active
                     ? 'bg-sky-600 text-white shadow-sm'
                     : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -93,7 +93,7 @@ export const Layout: React.FC<LayoutProps> = ({
         </nav>
 
         {hardware && (
-          <div className="p-3 m-3 rounded-lg bg-slate-100 dark:bg-slate-800/70 text-xs space-y-1">
+          <div className="hidden md:block p-3 m-3 rounded-lg bg-slate-100 dark:bg-slate-800/70 text-xs space-y-1">
             <div className="flex items-center gap-1.5 font-semibold text-slate-700 dark:text-slate-200">
               <Cpu className="h-3.5 w-3.5 text-sky-500" />
               <span>{hardware.active_profile?.toUpperCase()}</span>
@@ -113,7 +113,7 @@ export const Layout: React.FC<LayoutProps> = ({
       </aside>
 
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="h-14 border-b border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/80 backdrop-blur px-6 flex items-center justify-between gap-4">
+        <header className="min-h-14 flex-wrap py-2 border-b border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/80 backdrop-blur px-6 flex items-center justify-between gap-4">
           <h2 className="font-semibold text-base truncate">{t[page]}</h2>
           <div className="flex items-center gap-2">
             {isStopped ? (
@@ -144,7 +144,7 @@ export const Layout: React.FC<LayoutProps> = ({
           </div>
         )}
 
-        <main className="flex-1 p-6 overflow-y-auto space-y-6">{children}</main>
+        <main className="flex-1 p-3 md:p-6 overflow-auto space-y-6">{children}</main>
       </div>
     </div>
   );

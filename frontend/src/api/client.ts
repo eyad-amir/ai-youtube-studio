@@ -41,7 +41,7 @@ export const api = {
     req(`/api/channel/oauth/start?include_upload_scope=${include_upload_scope}`, { method: 'POST' }),
   disconnectOAuth: (delete_channel_data = false) =>
     req(`/api/channel/oauth/disconnect?delete_channel_data=${delete_channel_data}`, { method: 'POST' }),
-  syncChannel: () => req('/api/channel/sync', { method: 'POST' }),
+  syncChannel: (limit = 50) => req(`/api/channel/sync?max_videos=${limit}`, { method: 'POST' }),
   importCsv: (file: File, channel_title = 'My YouTube Channel') => {
     const fd = new FormData();
     fd.append('file', file);

@@ -90,7 +90,7 @@ export const AnalyticsPage: React.FC = () => {
                       <td className="py-2 pe-3 font-medium max-w-xs truncate">{v.title}</td>
                       <td className="py-2 text-xs text-slate-400">{v.detected_topic}</td>
                       <td className="py-2 text-end">{v.views.toLocaleString()}</td>
-                      <td className="py-2 text-end">{v.views_per_day}</td>
+                      <td className="py-2 text-end">{v.age_days == null ? "—" : v.views_per_day}</td>
                       <td className="py-2 text-end">{v.sub_conversion_per_1k}</td>
                       <td className="py-2 text-end">{v.ctr_percent != null ? `${v.ctr_percent}%` : '—'}</td>
                       <td className="py-2 text-end">{v.avg_percentage_viewed != null ? `${v.avg_percentage_viewed}%` : '—'}</td>

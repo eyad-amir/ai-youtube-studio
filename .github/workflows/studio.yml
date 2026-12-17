@@ -1,0 +1,37 @@
+name: Studio
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+concurrency:
+  group: studio-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 18
+    env:
+      OMP_NUM_THREADS: '2'
+      OPENBLAS_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python -m pip install -r backend/requirements.txt coverage ruff playwright pip-audit
+      - run: npm ci --prefix frontend
+      - run: npm audit --prefix frontend --audit-level=high
+      - run: npm run build --prefix frontend
+      - run: ruff check backend tools --select F401,F821,F841
+      - run: ruff format --check tools backend/tests/test_boundaries.py
+      - run: python tools/history_scan.py
+      - run: python -m coverage run --source=backend/app -m pytest backend/tests -q
+      - run: python -m coverage report -m
+      - run: python tools/browser_smoke.py
+      - run: pip-audit -r backend/requirements.txt
+

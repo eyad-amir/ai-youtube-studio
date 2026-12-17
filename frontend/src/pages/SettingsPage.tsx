@@ -9,6 +9,7 @@ export const SettingsPage: React.FC<{ hardware: any; onRefresh: () => void }> = 
   const [memories, setMemories] = useState<any[]>([]);
   const [clientId, setClientId] = useState('');
   const [clientSecret, setClientSecret] = useState('');
+  const [limit, setLimit] = useState(50);
   const [includeUpload, setIncludeUpload] = useState(false);
   const [msg, setMsg] = useState('');
 
@@ -25,7 +26,7 @@ export const SettingsPage: React.FC<{ hardware: any; onRefresh: () => void }> = 
     setMemories(m || []);
   };
 
-  useEffect(() => { load().catch(() => {}); }, []);
+  useEffect(() => { load().catch(error => setMsg(String(error))); }, []);
 
   const saveSettings = async (updates: Record<string, any>) => {
     const updated = await api.updateSettings(updates);
@@ -85,7 +86,7 @@ export const SettingsPage: React.FC<{ hardware: any; onRefresh: () => void }> = 
                 onChange={async (e) => {
                   const f = e.target.files?.[0];
                   if (!f) return;
-                  await api.uploadOAuthJson(f);
+                  try { await api.uploadOAuthJson(f); } catch (error) { setMsg(String(error)); return; }
                   setMsg('Uploaded & encrypted client_secret.json.');
                   load();
                 }}
@@ -99,8 +100,13 @@ export const SettingsPage: React.FC<{ hardware: any; onRefresh: () => void }> = 
             <input type="checkbox" checked={includeUpload} onChange={(e) => setIncludeUpload(e.target.checked)} />
             Request YouTube Upload permission (optional — read-only by default)
           </label>
+          <label className="text-sm">Upload history
+            <select className="input" value={limit} onChange={e => setLimit(Number(e.target.value))}>
+              {[50,200,500,1000,5000].map(n => <option key={n} value={n}>Latest {n} videos</option>)}
+            </select>
+          </label>
           <button onClick={handleConnectGoogle} className="btn-primary">Authorize with Google OAuth</button>
-          <button onClick={async () => { const r = await api.syncChannel(); setMsg(`Synced ${r.channel_title}: ${r.videos_imported} videos.`); onRefresh(); }} className="btn-secondary">
+          <button onClick={async () => { try { const r = await api.syncChannel(limit); setMsg([`Synced ${r.videos_imported} videos.`, ...(r.warnings || [])].join(" ")); await load(); onRefresh(); } catch (error) { setMsg(String(error)); } }} className="btn-secondary">
             <RefreshCw className="h-4 w-4" /> Sync My YouTube Channel
           </button>
           <label className="btn-secondary cursor-pointer">
@@ -112,7 +118,8 @@ export const SettingsPage: React.FC<{ hardware: any; onRefresh: () => void }> = 
               onChange={async (e) => {
                 const f = e.target.files?.[0];
                 if (!f) return;
-                const r = await api.importCsv(f);
+                const r = await api.importCsv(f).catch(error => { setMsg(String(error)); return null; });
+                if (!r) return;
                 setMsg(`Imported ${r.rows_imported} rows from Studio CSV (${r.videos_with_ctr} with CTR).`);
                 onRefresh();
               }}

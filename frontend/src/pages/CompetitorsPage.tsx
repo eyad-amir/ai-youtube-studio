@@ -7,7 +7,16 @@ export const CompetitorsPage: React.FC = () => {
   const [name, setName] = useState('');
   const [handle, setHandle] = useState('');
   const [topics, setTopics] = useState('');
-  const [subs, setSubs] = useState(50000);
+  const [subs, setSubs] = useState(0);
+  const [message, setMessage] = useState('');
+  const [ids,setIds] = useState<Record<string,string>>({});
+  const fetchFeed = async (id:string) => {
+    try {
+      const result = await api.fetchCompetitorRss(id,ids[id] || '');
+      setMessage(result.error || (result.cached ? 'Already refreshed in the past 30 minutes.' : 'Imported ' + result.imported + ' public uploads.'));
+      await load();
+    } catch(error) { setMessage(String(error)); }
+  };
   const [loading, setLoading] = useState(false);
 
   const load = () => api.getCompetitors().then(setData).catch(() => {});
@@ -31,15 +40,17 @@ export const CompetitorsPage: React.FC = () => {
   const handleTrends = async () => {
     setLoading(true);
     try {
-      await api.discoverTrends();
+      const trends = await api.discoverTrends();
+      setMessage(trends.length ? 'Showing stored public headlines.' : 'No public headlines available. Check the connection and channel categories.');
       load();
-    } finally {
+    } catch(error) { setMessage(String(error)); } finally {
       setLoading(false);
     }
   };
 
   return (
     <div className="space-y-6">
+      {message && <div role="status" className="card text-sm">{message}</div>}
       <div className="card text-xs text-slate-400 bg-slate-900/50">
         {data.privacy_notice || 'Competitor intelligence analyzes strictly public channel metadata & public feeds.'}
       </div>
@@ -67,8 +78,14 @@ export const CompetitorsPage: React.FC = () => {
                   <div>
                     <div className="font-semibold">{c.name} <span className="text-xs text-slate-500">{c.handle}</span></div>
                     <div className="text-xs text-slate-500">
-                      Subs: {c.subscriber_count?.toLocaleString()} • Avg public views: {Math.round(c.avg_views || 0).toLocaleString()} • Topics: {(c.topics || []).join(', ')}
+                      Subs: {c.subscriber_count ? c.subscriber_count.toLocaleString() : "—"} • Avg public views: {c.avg_views ? Math.round(c.avg_views).toLocaleString() : "—"} • Topics: {(c.topics || []).join(', ')}
                     </div>
+                  </div>
+                  <div>
+                    <input className="input-field" placeholder="UC channel ID" aria-label={'YouTube channel ID for '+c.name} value={ids[c.id] || ''} onChange={e=>setIds({...ids,[c.id]:e.target.value})}/>
+                    <button className="btn-secondary" onClick={()=>fetchFeed(c.id)}>Fetch public RSS</button>
+                    <details><summary>Public uploads ({c.videos.length})</summary>
+                    {c.videos.slice(0,15).map((v:any)=><p key={v.id} className="text-xs py-1">{v.title} · {v.published_at?.slice(0,10)}</p>)}</details>
                   </div>
                   <button onClick={() => api.deleteCompetitor(c.id).then(load)} className="btn-secondary text-rose-500"><Trash2 className="h-4 w-4" /></button>
                 </div>
@@ -108,7 +125,7 @@ export const CompetitorsPage: React.FC = () => {
           {(data.trends || []).map((tr: any) => (
             <div key={tr.id} className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 text-sm">
               <div className="font-medium">{tr.topic}</div>
-              <div className="text-xs text-slate-500 mt-1">{tr.source} • Saturation: {tr.saturation_level} • Relevance: {Math.round((tr.relevance_score || 0) * 100)}%</div>
+              <div className="text-xs text-slate-500 mt-1">{tr.source} • Retrieved {tr.detected_at?.slice(0,10)}</div>
             </div>
           ))}
         </div>

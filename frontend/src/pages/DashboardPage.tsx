@@ -28,7 +28,13 @@ export const DashboardPage: React.FC<Props> = ({
     return (
       <div className="card max-w-2xl mx-auto text-center space-y-4 py-10">
         <Sparkles className="h-12 w-12 text-sky-500 mx-auto" />
-        <h3 className="text-xl font-bold">Welcome to AI YouTube Studio</h3>
+        <h3 className="text-xl font-bold">{lang === 'ar' ? 'إعداد الاستوديو' : 'Set up your studio'}</h3>
+        <ol className="text-start space-y-3 text-sm">
+          <li>1. FFmpeg · {hardware?.ffmpeg?.available ? '✓' : 'Check installation'} · {hardware?.active_profile || 'Checking resources…'}</li>
+          <li>2. {lang === 'ar' ? 'اختر مجلد المشاريع واضبط النموذج المحلي الاختياري في الإعدادات.' : 'Choose project storage and an optional local model in Settings.'}</li>
+          <li>3. {lang === 'ar' ? 'اربط القناة أو استورد ملف CSV من استوديو يوتيوب.' : 'Connect and sync YouTube or import a Studio CSV.'}</li>
+          <li>4. {lang === 'ar' ? 'راجع تحليل القناة ثم اختر فكرة وأنشئ أول مشروع.' : 'Run Channel Audit, review Strategy, then start a Video Studio project.'}</li>
+        </ol>
         <p className="text-sm text-slate-600 dark:text-slate-400">{t.noChannel}</p>
         <div className="flex flex-wrap justify-center gap-3 pt-2">
           <button onClick={() => onNavigate('settings')} className="btn-primary">{t.goSettings}</button>
@@ -45,6 +51,13 @@ export const DashboardPage: React.FC<Props> = ({
 
   return (
     <div className="space-y-6">
+      <div className="card text-sm" role="status">
+        <strong>{analytics.is_demo ? 'DEMO · Sample data' : analytics.data_source}</strong>
+        {' · '}{lang === 'ar' ? 'آخر تحديث' : 'Last import'} <bdi>{analytics.channel?.last_synced_at ? new Date(analytics.channel.last_synced_at).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-GB') : '—'}</bdi>
+        <details><summary className="cursor-pointer">Metric availability</summary>
+          {Object.entries(analytics.data_availability || {}).map(([key,value]) => <p key={key}>{key.replace(/_/g,' ')} · {String(value).replace(/_/g,' ')}</p>)}
+        </details>
+      </div>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h3 className="text-2xl font-bold">{analytics.channel?.title}</h3>
@@ -62,8 +75,8 @@ export const DashboardPage: React.FC<Props> = ({
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <div className="card">
           <div className="flex items-center justify-between text-xs text-slate-500"><span>Subscribers</span><Users className="h-4 w-4 text-sky-500" /></div>
-          <div className="text-2xl font-bold mt-2">{(kpis.subscriber_count || 0).toLocaleString()}</div>
-          <div className="text-xs text-emerald-500 mt-1">+{kpis.subscribers_gained || 0} tracked in library</div>
+          <div className="text-2xl font-bold mt-2">{kpis.subscriber_count?.toLocaleString() ?? '—'}</div>
+          <div className="text-xs text-emerald-500 mt-1">{kpis.subscribers_gained == null ? 'Subscriber gains unavailable' : '+' + kpis.subscribers_gained + ' tracked in library'}</div>
         </div>
         <div className="card">
           <div className="flex items-center justify-between text-xs text-slate-500"><span>Tracked Views</span><TrendingUp className="h-4 w-4 text-indigo-500" /></div>
@@ -72,7 +85,7 @@ export const DashboardPage: React.FC<Props> = ({
         </div>
         <div className="card">
           <div className="flex items-center justify-between text-xs text-slate-500"><span>Watch Time</span><Clock className="h-4 w-4 text-emerald-500" /></div>
-          <div className="text-2xl font-bold mt-2">{(kpis.watch_time_hours || 0).toLocaleString()} hrs</div>
+          <div className="text-2xl font-bold mt-2">{kpis.watch_time_hours == null ? '—' : kpis.watch_time_hours.toLocaleString() + ' hrs'}</div>
           <div className="text-xs text-slate-500 mt-1">Avg CTR: {kpis.avg_ctr_percent != null ? `${kpis.avg_ctr_percent}%` : 'CSV required'}</div>
         </div>
         <div className="card">

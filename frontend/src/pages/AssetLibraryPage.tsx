@@ -7,7 +7,7 @@ export const AssetLibraryPage: React.FC = () => {
   const [filterType, setFilterType] = useState('all');
   const [search, setSearch] = useState('');
   const [assetType, setAssetType] = useState('image');
-  const [licenseType, setLicenseType] = useState('user_owned');
+  const [licenseType, setLicenseType] = useState('unknown');
   const [tags, setTags] = useState('');
   const [msg, setMsg] = useState('');
 
