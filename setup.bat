@@ -14,11 +14,11 @@ if errorlevel 1 (
 
 if not exist ".venv\Scripts\python.exe" (
     echo [1/4] Creating lightweight Python virtual environment...
-    python -m venv --system-site-packages .venv
+    python -m venv .venv || exit /b 1
 )
 
 echo [2/4] Installing required Python dependencies...
-.venv\Scripts\python.exe -m pip install --no-cache-dir -r backend\requirements.txt
+.venv\Scripts\python.exe -m pip install --no-cache-dir -r backend\requirements.txt || exit /b 1
 
 if not exist ".env" (
     echo [3/4] Creating .env from .env.example...
@@ -29,10 +29,11 @@ where npm >nul 2>nul
 if not errorlevel 1 (
     echo [4/4] Building React TypeScript dashboard...
     pushd frontend
-    call npm install --no-audit --no-fund
-    call npm run build
+    call npm ci --no-audit --no-fund || (popd & exit /b 1)
+    call npm run build || (popd & exit /b 1)
     popd
 ) else (
+    if not exist frontend\dist\index.html exit /b 1
     echo [WARN] Node.js/npm not found; using prebuilt frontend/dist if present.
 )
 

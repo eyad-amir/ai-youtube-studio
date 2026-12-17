@@ -5,7 +5,7 @@ import json
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from app.database import Database, utc_now_iso
+from app.database import Database
 from app.providers.youtube import YouTubeProvider
 
 
@@ -80,9 +80,9 @@ class ChannelService:
                     pub = pub.replace(tzinfo=timezone.utc)
                 age_days = max(1.0, (now - pub).total_seconds() / 86400.0)
             except Exception:
-                age_days = 30.0
-            v["age_days"] = round(age_days, 1)
-            v["views_per_day"] = round((v.get("views") or 0) / age_days, 2)
+                age_days = None
+            v["age_days"] = round(age_days, 1) if age_days else None
+            v["views_per_day"] = round((v.get("views") or 0) / age_days, 2) if age_days else 0.0
             views = max(1, v.get("views") or 0)
             v["engagement_rate_pct"] = round((((v.get("likes") or 0) + (v.get("comments") or 0)) / views) * 100.0, 2)
             v["sub_conversion_per_1k"] = round(((v.get("subscribers_gained") or 0) / views) * 1000.0, 2)
@@ -148,12 +148,12 @@ class ChannelService:
             "is_demo": ch["is_demo"],
             "data_source": ch["data_source"],
             "kpis": {
-                "subscriber_count": ch["subscriber_count"],
+                "subscriber_count": ch["subscriber_count"] if ch["data_source"] != "studio_csv" else None,
                 "total_channel_views": ch["view_count"],
                 "filtered_video_count": len(videos),
                 "filtered_views": total_views,
-                "watch_time_hours": round(total_watch_min / 60.0, 1),
-                "subscribers_gained": total_subs_gained,
+                "watch_time_hours": round(total_watch_min / 60.0, 1) if any(v["is_demo"] or v["metric_sources"].get("watch_time_minutes") in {"studio_csv", "youtube_analytics_api"} for v in videos) else None,
+                "subscribers_gained": total_subs_gained if any(v["is_demo"] or v["metric_sources"].get("subscribers_gained") in {"studio_csv", "youtube_analytics_api"} for v in videos) else None,
                 "avg_view_duration_sec": round(sum(avd_vals) / len(avd_vals), 1) if avd_vals else None,
                 "avg_percentage_viewed": round(sum(ret_vals) / len(ret_vals), 1) if ret_vals else None,
                 "avg_ctr_percent": round(sum(ctr_vals) / len(ctr_vals), 2) if ctr_vals else None,

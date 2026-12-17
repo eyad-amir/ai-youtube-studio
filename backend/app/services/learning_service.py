@@ -100,7 +100,9 @@ class LearningService:
         videos = self.channel_service.get_videos(ch["id"])[:6]
         evaluated = []
         for v in videos:
-            interval = "24h" if v["age_days"] <= 2 else ("7d" if v["age_days"] <= 14 else "30d")
+            if v["age_days"] is None:
+                continue
+            interval = f"observed at {v['age_days']}d"
             evaluated.append(self.evaluate_video_performance(v["id"], interval_label=interval, channel_id=ch["id"]))
 
         # Store top learning summary in Channel Memory

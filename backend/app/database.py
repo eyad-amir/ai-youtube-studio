@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import shutil
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -91,12 +90,14 @@ class Database:
     def backup(self, dest_dir: Path | None = None) -> Path:
         target_dir = dest_dir or (settings.data_dir / "backups")
         target_dir.mkdir(parents=True, exist_ok=True)
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
         backup_path = target_dir / f"studio_backup_{stamp}.db"
         with self.session() as src_conn:
             dst_conn = sqlite3.connect(str(backup_path))
             try:
                 src_conn.backup(dst_conn)
+                if dst_conn.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                    raise ValueError("Backup integrity check failed")
             finally:
                 dst_conn.close()
         return backup_path
@@ -104,7 +105,11 @@ class Database:
     def restore(self, backup_path: Path) -> None:
         if not backup_path.exists():
             raise FileNotFoundError(f"Backup not found: {backup_path}")
-        shutil.copy2(backup_path, self.db_path)
+        with sqlite3.connect(backup_path.resolve().as_uri()+"?mode=ro", uri=True) as src:
+            if src.execute("PRAGMA integrity_check").fetchone()[0] != "ok" or not src.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='projects'").fetchone():
+                raise ValueError("Invalid studio backup")
+            with self.session() as dst:
+                src.backup(dst)
 
 
 db = Database()

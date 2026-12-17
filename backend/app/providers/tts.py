@@ -98,14 +98,14 @@ def convert_to_wav(src_path: Path, dst_wav: Path, normalize: bool = True) -> Pat
             return dst_wav
         raise RuntimeError("FFmpeg not available to convert audio to WAV.")
 
-    cmd = [ff, "-y", "-i", str(src_path)]
+    cmd = [ff, "-y", "-protocol_whitelist", "file,pipe", "-format_whitelist", "mp3,wav,ogg,mov,mp4,m4a,3gp,3g2,mj2", "-i", str(src_path)]
     if normalize:
         cmd += ["-af", "loudnorm=I=-16:TP=-1.5:LRA=11"]
     cmd += ["-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le", str(dst_wav)]
     res = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
     if res.returncode != 0:
         # Retry without loudnorm filter in case short audio fails EBU R128
-        cmd2 = [ff, "-y", "-i", str(src_path), "-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le", str(dst_wav)]
+        cmd2 = [ff, "-y", "-protocol_whitelist", "file,pipe", "-format_whitelist", "mp3,wav,ogg,mov,mp4,m4a,3gp,3g2,mj2", "-i", str(src_path), "-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le", str(dst_wav)]
         subprocess.run(cmd2, check=True, capture_output=True, text=True, timeout=60)
     return dst_wav
 
@@ -114,18 +114,19 @@ def _synthesize_windows_sapi(text: str, out_wav: Path, rate_delta: int = 0) -> b
     """100% local offline Windows SAPI speech synthesis using PowerShell."""
     if os.name != "nt":
         return False
-    safe_txt = text.replace("'", "''").replace("\n", " ")[:4000]
+    safe_txt = text.replace("\n", " ")
     ps_script = (
         "Add-Type -AssemblyName System.Speech; "
         "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
         f"$s.Rate = {max(-5, min(5, rate_delta))}; "
-        f"$s.SetOutputToWaveFile('{str(out_wav)}'); "
-        f"$s.Speak('{safe_txt}'); "
+        "$s.SetOutputToWaveFile($env:STUDIO_AUDIO); "
+        "$s.Speak($env:STUDIO_TEXT); "
         "$s.Dispose();"
     )
     try:
         res = subprocess.run(
             ["powershell", "-NoProfile", "-Command", ps_script],
+            env={**os.environ, "STUDIO_AUDIO": str(out_wav), "STUDIO_TEXT": safe_txt},
             capture_output=True,
             text=True,
             timeout=60,
@@ -146,30 +147,18 @@ def _synthesize_edge_tts(text: str, voice: str, out_mp3: Path, speed: float = 1.
         await comm.save(str(out_mp3))
 
     try:
-        asyncio.run(_run())
+        for attempt in range(3):
+            try:
+                asyncio.run(asyncio.wait_for(_run(), timeout=45))
+                break
+            except Exception as error:
+                import logging
+                logging.getLogger(__name__).warning("Edge voice attempt %s failed (%s)", attempt+1, type(error).__name__)
+                if attempt == 2:
+                    return False
         return out_mp3.exists() and out_mp3.stat().st_size > 500
     except Exception:
         return False
-
-
-def _synthesize_offline_placeholder_wav(text: str, out_wav: Path) -> None:
-    """Last-resort deterministic offline audio bed if both Edge TTS and SAPI are unavailable."""
-    words = max(4, len(text.split()))
-    duration_sec = max(2.5, min(60.0, words / 2.6))
-    rate = 44100
-    total = int(duration_sec * rate)
-    with wave.open(str(out_wav), "wb") as wf:
-        wf.setnchannels(1)
-        wf.setsampwidth(2)
-        wf.setframerate(rate)
-        frames = bytearray()
-        for i in range(total):
-            t = i / rate
-            # Gentle modulated warm tone so QA detects non-silent valid audio
-            env = 0.5 + 0.5 * math.sin(2 * math.pi * 1.5 * t)
-            val = int(2800 * env * math.sin(2 * math.pi * 220.0 * t))
-            frames.extend(struct.pack("<h", val))
-        wf.writeframes(bytes(frames))
 
 
 class TTSProvider:
@@ -182,7 +171,7 @@ class TTSProvider:
             "edge_tts": EDGE_VOICES,
             "local_providers": {
                 "windows_sapi": {"available": os.name == "nt", "egyptian_arabic": False, "notes": "Offline Windows SAPI (English out of box)."},
-                "piper": {"available": bool(shutil.which("piper")), "egyptian_arabic": False, "notes": "Install Piper CLI + ONNX voice for offline MSA/English."},
+                "piper": {"available": False, "egyptian_arabic": False, "notes": "Piper adapter unavailable. Upload a recording."},
                 "manual_upload": {"available": True, "egyptian_arabic": True, "notes": "Upload your own recorded WAV/MP3 narration."},
             },
         }
@@ -203,7 +192,7 @@ class TTSProvider:
             raise ValueError("Narration text is empty.")
 
         chosen_voice = voice_name or EDGE_VOICES.get(language, EDGE_VOICES["en"])[0]["id"]
-        cache_key = hashlib.sha256(f"{provider}|{language}|{chosen_voice}|{speed}|{speech_text}".encode("utf-8")).hexdigest()[:24]
+        cache_key = hashlib.sha256(f"speech-v2|{normalize}|{provider}|{language}|{chosen_voice}|{speed}|{speech_text}".encode("utf-8")).hexdigest()[:24]
         cached_wav = self.cache_dir / f"{cache_key}.wav"
         output_wav.parent.mkdir(parents=True, exist_ok=True)
 
@@ -236,7 +225,7 @@ class TTSProvider:
                 warnings.append("Edge TTS unavailable (offline or service limit); falling back to local offline Windows SAPI.")
 
         # Try offline Windows SAPI
-        if not used and provider in ("auto", "windows_sapi", "edge_tts"):
+        if not used and provider in ("auto", "windows_sapi", "edge_tts") and (provider == "windows_sapi" or not language.startswith("ar")):
             raw_sapi = self.cache_dir / f"{cache_key}_raw.wav"
             rate_delta = int(round((speed - 1.0) * 8))
             if _synthesize_windows_sapi(speech_text, raw_sapi, rate_delta=rate_delta):
@@ -252,11 +241,9 @@ class TTSProvider:
                         "Connect to internet for Edge TTS (ar-EG-ShakirNeural) or upload your own voice recording."
                     )
 
-        # Deterministic offline fallback if headless/no SAPI
+        # Never disguise failed speech as narration.
         if not used:
-            _synthesize_offline_placeholder_wav(speech_text, cached_wav)
-            used = "offline_synth_fallback"
-            warnings.append("Neither Edge TTS nor Windows SAPI succeeded; generated fallback audio track. Upload manual narration for final release.")
+            raise RuntimeError("Speech synthesis failed. Select an installed voice or upload narration.")
 
         shutil.copy2(cached_wav, output_wav)
         diag = analyze_wav_audio(output_wav)

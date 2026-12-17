@@ -88,7 +88,7 @@ class AssetService:
         category: str = "general",
         tags: list[str] | None = None,
         collection_name: str = "default",
-        license_type: str = "user_owned",
+        license_type: str = "unknown",
         source_url: str = "",
         attribution: str = "",
     ) -> dict[str, Any]:
@@ -96,6 +96,28 @@ class AssetService:
         if asset_type not in VALID_ASSET_TYPES:
             asset_type = "image"
 
+        ext = Path(safe_name).suffix.lower()
+        if ext in {".png", ".jpg", ".jpeg", ".webp"}:
+            with Image.open(src_path) as image:
+                if image.width * image.height > 40_000_000 or image.format not in {"PNG", "JPEG", "WEBP"}:
+                    raise ValueError("Unsupported image or excessive dimensions")
+                image.verify()
+        elif ext not in {".mp4", ".mov", ".mkv", ".webm", ".mp3", ".wav", ".ogg", ".m4a"}:
+            raise ValueError("Expected image, video or audio")
+        else:
+            import subprocess
+            from app.core.hardware import find_ffmpeg_executable
+            ff = find_ffmpeg_executable()
+            if not ff:
+                raise ValueError("FFmpeg required for media validation")
+            stream = "0:a:0" if ext in {".wav", ".mp3", ".ogg", ".m4a"} else "0:v:0"
+            result = subprocess.run([ff, "-nostdin", "-v", "error", "-xerror",
+                "-protocol_whitelist", "file,pipe", "-format_whitelist",
+                "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,mp3,wav,ogg",
+                "-i", str(src_path), "-map", stream, "-t", "0.25", "-f", "null", "-"],
+                capture_output=True,timeout=15)
+            if result.returncode:
+                raise ValueError("Unreadable media or unsupported stream")
         digest = sha256_file(src_path)
         existing = self.db.fetch_one("SELECT * FROM assets WHERE sha256 = ?", (digest,))
         if existing and Path(existing["file_path"]).exists():

@@ -65,6 +65,8 @@ def test_end_to_end_video_and_shorts_production(test_db: Database):
     assert probe["playable"] is True
     assert probe["width"] == 1920 and probe["height"] == 1080
     assert probe["has_audio"] is True
+    if "subtitle_duration_sec" in probe:
+        assert probe["subtitle_duration_sec"] >= probe["audio_duration_sec"] - 1
     assert validate_srt_file(pdir / "subtitles.srt")["valid"] is True
     assert render_res["qa_report"]["passed"] is True
 
@@ -76,6 +78,22 @@ def test_end_to_end_video_and_shorts_production(test_db: Database):
         pub.publish_to_youtube(proj["id"])
     approved = pub.approve_package(proj["id"])
     assert approved["approval_status"] == "approved"
+
+    revised = pub.prepare_package(proj["id"], privacy_status="public")
+    assert revised["approval_status"] == "pending_approval"
+    assert revised["approved_at"] is None
+    test_db.set_setting("require_publish_approval", False)
+    with pytest.raises(ValueError, match="Explicit user approval"):
+        pub.publish_to_youtube(proj["id"])
+
+    pub.approve_package(proj["id"])
+    original = out_mp4.read_bytes()
+    out_mp4.write_bytes(original + b"changed")
+    with pytest.raises(ValueError,match="Video changed"):
+        pub.publish_to_youtube(proj["id"])
+    out_mp4.write_bytes(original)
+    with pytest.raises(ValueError,match="synchronized YouTube channel"):
+        pub.publish_to_youtube(proj["id"])
 
     # Extract standalone 1080x1920 vertical Short from long-form project & render
     shorts = ShortsService(test_db)

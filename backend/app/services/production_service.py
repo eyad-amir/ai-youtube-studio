@@ -1,9 +1,9 @@
 """Full Video Production Pipeline, Extensible Templates, and Structured Project Directory Manager."""
+
 from __future__ import annotations
 
 import json
 import re
-import shutil
 import uuid
 import zipfile
 from pathlib import Path
@@ -14,15 +14,19 @@ from app.core.events import event_bus
 from app.core.hardware import get_hardware_snapshot
 from app.core.resource_manager import resource_manager
 from app.database import Database, utc_now_iso
-from app.providers.llm import llm_provider
+from app.providers.llm import LLMProvider, llm_provider
 from app.providers.research import build_research_dossier
 from app.providers.stt import generate_srt_from_scenes
-from app.providers.tts import analyze_wav_audio, tts_provider
+from app.providers.tts import tts_provider
 from app.services.asset_service import AssetService
 from app.services.memory_service import MemoryService
 from app.services.qa_service import QAService
 from app.services.thumbnail_service import ThumbnailService
-from app.services.video_renderer import assemble_final_video, render_scene_clip, render_scene_frame_image
+from app.services.video_renderer import (
+    assemble_final_video,
+    render_scene_clip,
+    render_scene_frame_image,
+)
 
 # Extensible Template Registry (additional templates can be registered dynamically without touching core code)
 PRODUCTION_TEMPLATES: dict[str, dict[str, Any]] = {
@@ -98,7 +102,9 @@ class ProductionService:
             merged.update(custom)
         return merged
 
-    def register_custom_template(self, template_id: str, config: dict[str, Any]) -> dict[str, Any]:
+    def register_custom_template(
+        self, template_id: str, config: dict[str, Any]
+    ) -> dict[str, Any]:
         custom = self.db.get_setting("custom_templates") or {}
         custom[template_id] = config
         self.db.set_setting("custom_templates", custom)
@@ -111,7 +117,15 @@ class ProductionService:
         return p
 
     def _init_project_dirs(self, project_dir: Path) -> None:
-        for sub in ("research", "assets", "audio", "scenes", "renders", "thumbnails", "logs"):
+        for sub in (
+            "research",
+            "assets",
+            "audio",
+            "scenes",
+            "renders",
+            "thumbnails",
+            "logs",
+        ):
             (project_dir / sub).mkdir(parents=True, exist_ok=True)
 
     def _log(self, project_dir: Path, message: str) -> None:
@@ -133,6 +147,8 @@ class ProductionService:
         fps: int = 30,
     ) -> dict[str, Any]:
         project_id = f"proj_{uuid.uuid4().hex[:10]}"
+        if not channel_id:
+            channel_id = self.db.get_setting("active_channel_id")
         resolution = "1080x1920" if format_type == "short" else "1920x1080"
         if format_type == "short":
             template = "youtube_shorts"
@@ -150,11 +166,26 @@ class ProductionService:
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', 'created', ?, ?, ?)
             """,
             (
-                project_id, channel_id, recommendation_id, proj_title, topic.strip(), category,
-                template, format_type, language, resolution, fps, str(project_dir), now, now,
+                project_id,
+                channel_id,
+                recommendation_id,
+                proj_title,
+                topic.strip(),
+                category,
+                template,
+                format_type,
+                language,
+                resolution,
+                fps,
+                str(project_dir),
+                now,
+                now,
             ),
         )
-        self._log(project_dir, f"Project created: {proj_title} ({template}, {format_type}, {language})")
+        self._log(
+            project_dir,
+            f"Project created: {proj_title} ({template}, {format_type}, {language})",
+        )
         event_bus.emit("project.created", {"project_id": project_id})
         return self.get_project(project_id)
 
@@ -188,19 +219,36 @@ class ProductionService:
     def step_research(self, project_id: str, custom_notes: str = "") -> dict[str, Any]:
         proj = self.get_project(project_id)
         project_dir = Path(proj["project_dir"])
-        dossier = build_research_dossier(proj["topic"], proj["category"], proj["language"], custom_notes)
-        (project_dir / "research" / "dossier.json").write_text(json.dumps(dossier, indent=2, ensure_ascii=False), encoding="utf-8")
-        (project_dir / "sources.json").write_text(json.dumps(dossier["sources"], indent=2, ensure_ascii=False), encoding="utf-8")
+        dossier = build_research_dossier(
+            proj["topic"], proj["category"], proj["language"], custom_notes
+        )
+        (project_dir / "research" / "dossier.json").write_text(
+            json.dumps(dossier, indent=2, ensure_ascii=False), encoding="utf-8"
+        )
+        (project_dir / "sources.json").write_text(
+            json.dumps(dossier["sources"], indent=2, ensure_ascii=False),
+            encoding="utf-8",
+        )
 
         self.db.execute(
             "UPDATE projects SET research_json = ?, sources_json = ?, stage = 'researched', updated_at = ? WHERE id = ?",
-            (json.dumps(dossier, ensure_ascii=False), json.dumps(dossier["sources"], ensure_ascii=False), utc_now_iso(), project_id),
+            (
+                json.dumps(dossier, ensure_ascii=False),
+                json.dumps(dossier["sources"], ensure_ascii=False),
+                utc_now_iso(),
+                project_id,
+            ),
         )
-        self._log(project_dir, f"Research completed: {len(dossier['sources'])} sources, {len(dossier['facts'])} facts.")
+        self._log(
+            project_dir,
+            f"Research completed: {len(dossier['sources'])} sources, {len(dossier['facts'])} facts.",
+        )
         event_bus.emit("project.researched", {"project_id": project_id})
         return dossier
 
-    def step_generate_script(self, project_id: str, target_duration_sec: int = 120) -> dict[str, Any]:
+    def step_generate_script(
+        self, project_id: str, target_duration_sec: int = 120
+    ) -> dict[str, Any]:
         proj = self.get_project(project_id)
         project_dir = Path(proj["project_dir"])
         research = proj.get("research") or {}
@@ -208,10 +256,14 @@ class ProductionService:
 
         style_notes = ""
         if proj.get("channel_id"):
-            mems = self.memory_service.retrieve_context(proj["channel_id"], proj["topic"], limit=4)
+            mems = self.memory_service.retrieve_context(
+                proj["channel_id"], proj["topic"], limit=4
+            )
             style_notes = "; ".join(f"{m['key']}: {m['value']}" for m in mems)
 
-        res = llm_provider.generate_script(
+        res = LLMProvider(
+            model=self.db.get_setting("ollama_model", settings.ollama_model)
+        ).generate_script(
             topic=proj["topic"],
             language=proj["language"],
             template=proj["template"],
@@ -225,7 +277,10 @@ class ProductionService:
             "UPDATE projects SET script_text = ?, stage = 'scripted', updated_at = ? WHERE id = ?",
             (res["script"], utc_now_iso(), project_id),
         )
-        self._log(project_dir, f"Script generated via {res['provider']} ({len(res['script'])} chars).")
+        self._log(
+            project_dir,
+            f"Script generated via {res['provider']} ({len(res['script'])} chars).",
+        )
         event_bus.emit("project.scripted", {"project_id": project_id})
         return res
 
@@ -249,7 +304,9 @@ class ProductionService:
             script = proj["script_text"]
 
         templates = self.list_templates()
-        tmpl_cfg = templates.get(proj["template"], PRODUCTION_TEMPLATES["educational_documentary"])
+        tmpl_cfg = templates.get(
+            proj["template"], PRODUCTION_TEMPLATES["educational_documentary"]
+        )
 
         # Split script by [SECTION] headings or paragraphs
         blocks = re.split(r"\n\s*\n+", script)
@@ -260,7 +317,7 @@ class ProductionService:
             blk = blk.strip()
             if not blk:
                 continue
-            m = re.match(r"^\[([A-Za-z0-9 _\-]+)\]\s*(.*)$", blk, flags=re.DOTALL)
+            m = re.match(r"^\[([^\]\n]+)\]\s*(.*)$", blk, flags=re.DOTALL)
             if m:
                 heading = m.group(1).strip().title()
                 narration = m.group(2).strip() or heading
@@ -269,10 +326,22 @@ class ProductionService:
                 narration = blk
 
             words = max(4, len(narration.split()))
-            est_dur = round(max(3.0, min(14.0, (words / max(100, tmpl_cfg.get("pacing_wpm", 145))) * 60.0 + 1.0)), 1)
+            est_dur = round(
+                max(
+                    3.0,
+                    min(
+                        14.0,
+                        (words / max(100, tmpl_cfg.get("pacing_wpm", 145))) * 60.0
+                        + 1.0,
+                    ),
+                ),
+                1,
+            )
 
-            # Decide visual type: match verified library asset, data chart on mid-scene for tech/educational/ranking, else motion card
-            matched = self.asset_service.match_asset_for_scene(f"{heading} {narration}", proj["category"])
+            # Only show charts when the editor supplied actual data.
+            matched = self.asset_service.match_asset_for_scene(
+                f"{heading} {narration}", proj["category"]
+            )
             visual_type = "motion_card"
             chart_spec: dict[str, Any] = {}
             asset_id = None
@@ -280,15 +349,6 @@ class ProductionService:
             if matched:
                 visual_type = "asset"
                 asset_id = matched["id"]
-            elif tmpl_cfg.get("include_chart") and idx == min(2, max(1, len(blocks) // 2)):
-                visual_type = "chart"
-                chart_spec = {
-                    "title": f"{proj['topic'][:36]} — Key Factors",
-                    "labels": ["Performance / Value", "Audience Relevance", "Originality", "Evidence Depth"],
-                    "values": [84, 91, 88, 79],
-                    "unit": "pts",
-                }
-
             parsed_scenes.append(
                 {
                     "scene_index": len(parsed_scenes),
@@ -307,7 +367,9 @@ class ProductionService:
                 }
             )
 
-        self.db.execute("DELETE FROM project_scenes WHERE project_id = ?", (project_id,))
+        self.db.execute(
+            "DELETE FROM project_scenes WHERE project_id = ?", (project_id,)
+        )
         now = utc_now_iso()
         for sc in parsed_scenes:
             self.db.execute(
@@ -319,25 +381,55 @@ class ProductionService:
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
-                    project_id, sc["scene_index"], sc["heading"], sc["narration"], sc["duration_sec"],
-                    sc["visual_type"], sc["visual_prompt"], sc["asset_id"],
-                    json.dumps(sc["chart_spec"], ensure_ascii=False), sc["on_screen_text"],
-                    sc["camera_motion"], sc["transition"], sc["emotional_tone"], sc["sfx"], now,
+                    project_id,
+                    sc["scene_index"],
+                    sc["heading"],
+                    sc["narration"],
+                    sc["duration_sec"],
+                    sc["visual_type"],
+                    sc["visual_prompt"],
+                    sc["asset_id"],
+                    json.dumps(sc["chart_spec"], ensure_ascii=False),
+                    sc["on_screen_text"],
+                    sc["camera_motion"],
+                    sc["transition"],
+                    sc["emotional_tone"],
+                    sc["sfx"],
+                    now,
                 ),
             )
 
-        (project_dir / "scene_plan.json").write_text(json.dumps(parsed_scenes, indent=2, ensure_ascii=False), encoding="utf-8")
-        self.db.execute("UPDATE projects SET stage = 'planned', updated_at = ? WHERE id = ?", (now, project_id))
+        (project_dir / "scene_plan.json").write_text(
+            json.dumps(parsed_scenes, indent=2, ensure_ascii=False), encoding="utf-8"
+        )
+        self.db.execute(
+            "UPDATE projects SET stage = 'planned', updated_at = ? WHERE id = ?",
+            (now, project_id),
+        )
         self._log(project_dir, f"Scene plan created with {len(parsed_scenes)} scenes.")
         return self.get_project(project_id)["scenes"]
 
-    def update_scene(self, project_id: str, scene_id: int, updates: dict[str, Any]) -> dict[str, Any]:
-        scene = self.db.fetch_one("SELECT * FROM project_scenes WHERE id = ? AND project_id = ?", (scene_id, project_id))
+    def update_scene(
+        self, project_id: str, scene_id: int, updates: dict[str, Any]
+    ) -> dict[str, Any]:
+        scene = self.db.fetch_one(
+            "SELECT * FROM project_scenes WHERE id = ? AND project_id = ?",
+            (scene_id, project_id),
+        )
         if not scene:
             raise ValueError("Scene not found.")
         allowed = {
-            "heading", "narration", "duration_sec", "visual_type", "visual_prompt",
-            "asset_id", "on_screen_text", "camera_motion", "transition", "emotional_tone", "sfx",
+            "heading",
+            "narration",
+            "duration_sec",
+            "visual_type",
+            "visual_prompt",
+            "asset_id",
+            "on_screen_text",
+            "camera_motion",
+            "transition",
+            "emotional_tone",
+            "sfx",
         }
         sets = []
         params: list[Any] = []
@@ -352,8 +444,17 @@ class ProductionService:
             sets.append("updated_at = ?")
             params.append(utc_now_iso())
             params.append(scene_id)
-            self.db.execute(f"UPDATE project_scenes SET {', '.join(sets)} WHERE id = ?", tuple(params))
-        updated = self.db.fetch_one("SELECT * FROM project_scenes WHERE id = ?", (scene_id,))
+            self.db.execute(
+                "UPDATE projects SET stage = 'edited', qa_report_json = '{}', updated_at = ? WHERE id = ?",
+                (utc_now_iso(), project_id),
+            )
+            self.db.execute(
+                f"UPDATE project_scenes SET {', '.join(sets)} WHERE id = ?",
+                tuple(params),
+            )
+        updated = self.db.fetch_one(
+            "SELECT * FROM project_scenes WHERE id = ?", (scene_id,)
+        )
         assert updated is not None
         updated["chart_spec"] = json.loads(updated.get("chart_spec_json") or "{}")
         return updated
@@ -371,7 +472,9 @@ class ProductionService:
         if not scenes:
             scenes = self.step_plan_scenes(project_id)
 
-        full_narration = " . ".join(s["narration"] for s in scenes if s.get("narration"))
+        full_narration = " . ".join(
+            s["narration"] for s in scenes if s.get("narration")
+        )
         pron_dict = self.db.get_setting("pronunciation_dictionary") or {}
         out_wav = project_dir / "audio" / "voiceover.wav"
         res = tts_provider.synthesize(
@@ -385,13 +488,31 @@ class ProductionService:
             normalize=True,
         )
 
-        # Proportionally synchronize scene durations to exact generated audio duration!
+        return self.attach_narration(project_id, out_wav, res)
+
+    def attach_narration(
+        self, project_id: str, out_wav: Path, res: dict[str, Any]
+    ) -> dict[str, Any]:
+        project = self.get_project(project_id)
+        project_dir = Path(project["project_dir"])
+        scenes = project["scenes"] or self.step_plan_scenes(project_id)
+        # Scene duration is estimated from text length. This is not word alignment.
         audio_dur = float(res["diagnostics"].get("duration_sec", 0.0))
         if audio_dur >= 2.0 and scenes:
             total_chars = sum(max(10, len(s.get("narration", ""))) for s in scenes)
             for s in scenes:
-                share = max(2.0, round(audio_dur * (max(10, len(s.get("narration", ""))) / total_chars), 2))
-                self.db.execute("UPDATE project_scenes SET duration_sec = ? WHERE id = ?", (share, s["id"]))
+                share = max(
+                    2.0,
+                    round(
+                        audio_dur
+                        * (max(10, len(s.get("narration", ""))) / total_chars),
+                        2,
+                    ),
+                )
+                self.db.execute(
+                    "UPDATE project_scenes SET duration_sec = ? WHERE id = ?",
+                    (share, s["id"]),
+                )
 
         # Regenerate synchronized SRT subtitles
         updated_scenes = self.get_project(project_id)["scenes"]
@@ -406,9 +527,20 @@ class ProductionService:
                 synthetic_disclosure = ?, stage = 'voiced', updated_at = ?
             WHERE id = ?
             """,
-            (res["provider_used"], res["voice_used"], str(out_wav), str(srt_path), synthetic_flag, utc_now_iso(), project_id),
+            (
+                res["provider_used"],
+                res["voice_used"],
+                str(out_wav),
+                str(srt_path),
+                synthetic_flag,
+                utc_now_iso(),
+                project_id,
+            ),
         )
-        self._log(project_dir, f"Voiceover generated via {res['provider_used']} ({audio_dur:.1f}s) + {srt_info['cue_count']} SRT cues.")
+        self._log(
+            project_dir,
+            f"Voiceover generated via {res['provider_used']} ({audio_dur:.1f}s) + {srt_info['cue_count']} SRT cues.",
+        )
         res["subtitles"] = srt_info
         return res
 
@@ -427,13 +559,19 @@ class ProductionService:
 
         asset_path = None
         if scene.get("asset_id"):
-            a = self.db.fetch_one("SELECT file_path FROM assets WHERE id = ?", (scene["asset_id"],))
+            a = self.db.fetch_one(
+                "SELECT file_path FROM assets WHERE id = ?", (scene["asset_id"],)
+            )
+            if not a or not Path(a["file_path"]).is_file():
+                raise ValueError("Referenced asset is missing")
             if a and Path(a["file_path"]).exists():
                 asset_path = Path(a["file_path"])
 
         ch_name = "AI YouTube Studio"
         if proj.get("channel_id"):
-            ch = self.db.fetch_one("SELECT title FROM channels WHERE id = ?", (proj["channel_id"],))
+            ch = self.db.fetch_one(
+                "SELECT title FROM channels WHERE id = ?", (proj["channel_id"],)
+            )
             if ch:
                 ch_name = ch["title"]
 
@@ -450,27 +588,51 @@ class ProductionService:
             asset_path=asset_path,
         )
         clip_mp4 = project_dir / "renders" / f"scene_{scene['scene_index']:02d}.mp4"
-        res = render_scene_clip(
-            image_path=frame_png,
-            out_mp4=clip_mp4,
-            duration_sec=float(scene["duration_sec"]),
-            width=w,
-            height=h,
-            fps=int(proj["fps"]),
-            camera_motion=scene.get("camera_motion", "zoom_in"),
-            encoder=prof["ffmpeg_encoder"],
-            preset=prof["ffmpeg_preset"],
-            crf=int(prof["ffmpeg_crf"]),
-            threads=int(prof["max_cpu_threads"]),
-            enable_ken_burns=bool(prof["enable_ken_burns"]),
+        with resource_manager.acquire_heavy_slot("ffmpeg:scene"):
+            res = render_scene_clip(
+                image_path=frame_png,
+                out_mp4=clip_mp4,
+                duration_sec=float(scene["duration_sec"]),
+                width=w,
+                height=h,
+                fps=int(proj["fps"]),
+                camera_motion=scene.get("camera_motion", "zoom_in"),
+                encoder=hw["ffmpeg"]["preferred_encoder"],
+                preset=prof["ffmpeg_preset"],
+                crf=int(prof["ffmpeg_crf"]),
+                threads=max(
+                    1,
+                    min(
+                        int(prof["max_cpu_threads"]),
+                        int(
+                            self.db.get_setting(
+                                "max_cpu_threads", settings.max_cpu_threads
+                            )
+                        ),
+                    ),
+                ),
+                enable_ken_burns=bool(prof["enable_ken_burns"]),
+            )
+        self.db.execute(
+            "UPDATE project_scenes SET rendered_clip_path = ?, updated_at = ? WHERE id = ?",
+            (str(clip_mp4), utc_now_iso(), scene_id),
         )
-        self.db.execute("UPDATE project_scenes SET rendered_clip_path = ?, updated_at = ? WHERE id = ?", (str(clip_mp4), utc_now_iso(), scene_id))
         return res
 
-    def step_render_video(self, project_id: str, bg_music_asset_id: str | None = None) -> dict[str, Any]:
+    def step_render_video(
+        self, project_id: str, bg_music_asset_id: str | None = None
+    ) -> dict[str, Any]:
         proj = self.get_project(project_id)
         project_dir = Path(proj["project_dir"])
-        resource_manager.check_disk_space(project_dir)
+        resource_manager.check_disk_space(
+            project_dir,
+            max(
+                0.5,
+                float(
+                    self.db.get_setting("min_free_disk_gb", settings.min_free_disk_gb)
+                ),
+            ),
+        )
 
         if not proj["scenes"]:
             self.step_plan_scenes(project_id)
@@ -488,7 +650,12 @@ class ProductionService:
 
         bg_music_path = None
         if bg_music_asset_id:
-            a = self.db.fetch_one("SELECT file_path FROM assets WHERE id = ? AND asset_type = 'music'", (bg_music_asset_id,))
+            a = self.db.fetch_one(
+                "SELECT file_path FROM assets WHERE id = ? AND asset_type = 'music' AND license_verified = 1",
+                (bg_music_asset_id,),
+            )
+            if not a or not Path(a["file_path"]).is_file():
+                raise ValueError("Referenced asset is missing")
             if a and Path(a["file_path"]).exists():
                 bg_music_path = Path(a["file_path"])
 
@@ -497,20 +664,29 @@ class ProductionService:
             "resolution": proj["resolution"],
             "fps": proj["fps"],
             "scenes": [
-                {"index": s["scene_index"], "heading": s["heading"], "duration_sec": s["duration_sec"], "clip": str(clip_paths[i])}
+                {
+                    "index": s["scene_index"],
+                    "heading": s["heading"],
+                    "duration_sec": s["duration_sec"],
+                    "clip": str(clip_paths[i]),
+                }
                 for i, s in enumerate(proj["scenes"])
             ],
             "audio_path": proj["audio_path"],
             "subtitle_path": proj["subtitle_path"],
         }
-        (project_dir / "timeline.json").write_text(json.dumps(timeline, indent=2, ensure_ascii=False), encoding="utf-8")
+        (project_dir / "timeline.json").write_text(
+            json.dumps(timeline, indent=2, ensure_ascii=False), encoding="utf-8"
+        )
 
         final_mp4 = project_dir / "final_video.mp4"
         mux = assemble_final_video(
             clip_paths=clip_paths,
             voice_audio_path=Path(proj["audio_path"]),
             out_mp4=final_mp4,
-            subtitle_srt=Path(proj["subtitle_path"]) if proj.get("subtitle_path") else None,
+            subtitle_srt=Path(proj["subtitle_path"])
+            if proj.get("subtitle_path")
+            else None,
             bg_music_path=bg_music_path,
         )
 
@@ -523,7 +699,9 @@ class ProductionService:
             sources=proj["sources"],
             scenes=proj["scenes"],
         )
-        (project_dir / "metadata.json").write_text(json.dumps(seo, indent=2, ensure_ascii=False), encoding="utf-8")
+        (project_dir / "metadata.json").write_text(
+            json.dumps(seo, indent=2, ensure_ascii=False), encoding="utf-8"
+        )
 
         self.db.execute(
             """
@@ -531,15 +709,27 @@ class ProductionService:
             SET output_video_path = ?, seo_metadata_json = ?, status = 'rendered', stage = 'rendered', updated_at = ?
             WHERE id = ?
             """,
-            (str(final_mp4), json.dumps(seo, ensure_ascii=False), utc_now_iso(), project_id),
+            (
+                str(final_mp4),
+                json.dumps(seo, ensure_ascii=False),
+                utc_now_iso(),
+                project_id,
+            ),
         )
-        self._log(project_dir, f"Final MP4 rendered: {final_mp4.name} ({mux['file_size_mb']} MB, encoders={sorted(encoders_used)}).")
+        self._log(
+            project_dir,
+            f"Final MP4 rendered: {final_mp4.name} ({mux['file_size_mb']} MB, encoders={sorted(encoders_used)}).",
+        )
 
         if not proj["thumbnails"]:
-            self.thumbnail_service.generate_variants_for_project(project_id, styles=["curiosity", "comparison", "data_focused"])
+            self.thumbnail_service.generate_variants_for_project(
+                project_id, styles=["curiosity", "comparison", "data_focused"]
+            )
 
         qa = self.qa_service.run_qa(project_id)
-        event_bus.emit("project.rendered", {"project_id": project_id, "qa_passed": qa["passed"]})
+        event_bus.emit(
+            "project.rendered", {"project_id": project_id, "qa_passed": qa["passed"]}
+        )
         return {
             "project_id": project_id,
             "output_video_path": str(final_mp4),
@@ -549,7 +739,9 @@ class ProductionService:
             "qa_report": qa,
         }
 
-    def run_full_pipeline(self, project_id: str, custom_notes: str = "", voice_provider: str = "auto") -> dict[str, Any]:
+    def run_full_pipeline(
+        self, project_id: str, custom_notes: str = "", voice_provider: str = "auto"
+    ) -> dict[str, Any]:
         """Executes end-to-end production from topic -> playable QA-verified MP4 + thumbnails + SEO."""
         self.step_research(project_id, custom_notes=custom_notes)
         self.step_generate_script(project_id)
@@ -564,6 +756,6 @@ class ProductionService:
         zip_path.parent.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
             for p in project_dir.rglob("*"):
-                if p.is_file():
+                if p.is_file() and p.resolve().is_relative_to(project_dir.resolve()):
                     zf.write(p, p.relative_to(project_dir))
         return zip_path

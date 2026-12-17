@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import math
 import os
 import subprocess
 import textwrap
@@ -95,8 +94,10 @@ def _draw_vertical_gradient(w: int, h: int, top: tuple[int, int, int], bottom: t
 
 def _render_chart_image(chart_spec: dict[str, Any], out_path: Path, width: int, height: int, accent: tuple[int, int, int]) -> Path:
     """Renders crisp high-DPI data charts (bar comparisons, timelines, specs) via Matplotlib."""
-    labels = [shape_text(str(x)) for x in chart_spec.get("labels", ["Option A", "Option B", "Option C"])]
-    values = [float(x) for x in chart_spec.get("values", [72, 88, 64])]
+    labels = [shape_text(str(x)) for x in chart_spec["labels"]]
+    values = [float(x) for x in chart_spec["values"]]
+    if not values or len(values) != len(labels):
+        raise ValueError("Charts require a numeric value for every label.")
     title = shape_text(str(chart_spec.get("title", "Data Comparison")))
     unit = str(chart_spec.get("unit", ""))
 
@@ -160,9 +161,11 @@ def render_scene_frame_image(
             chart_spec = {}
 
     # Background layer: matched asset image OR chart OR editorial gradient
-    if scene.get("visual_type") == "chart" and chart_spec.get("labels"):
+    if scene.get("visual_type") == "chart":
+        if not chart_spec.get("labels") or not chart_spec.get("values"):
+            raise ValueError("Provide chart labels and values before rendering.")
         _render_chart_image(chart_spec, out_png, width, height, accent)
-        img = Image.open(out_png).convert("RGB")
+        return out_png
     elif asset_path and asset_path.exists() and asset_path.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}:
         src = Image.open(asset_path).convert("RGB")
         # Cover crop to exact dimensions
@@ -178,6 +181,9 @@ def render_scene_frame_image(
         left = (new_w - width) // 2
         top = (new_h - height) // 2
         img = src.crop((left, top, left + width, top + height))
+        if scene.get("visual_type") == "full_frame":
+            img.save(out_png, "PNG")
+            return out_png
         # Dark readable gradient scrim
         scrim = Image.new("RGBA", (width, height), (8, 12, 22, 135))
         img = Image.alpha_composite(img.convert("RGBA"), scrim).convert("RGB")
@@ -196,7 +202,7 @@ def render_scene_frame_image(
 
     # Scene badge + channel watermark
     badge_font = load_font(26 if not is_vertical else 30, bold=True, arabic=has_arabic_chars(channel_name))
-    badge_text = f"SCENE {scene_index + 1}/{total_scenes}  •  {shape_text(channel_name[:28])}"
+    badge_text = shape_text(channel_name[:28])
     draw.text((margin + 24, margin + 4), badge_text, fill=accent, font=badge_font)
 
     # Heading
@@ -231,12 +237,6 @@ def render_scene_frame_image(
         for bl in body_lines:
             draw.text((margin + 42, by), shape_text(bl), fill=(226, 232, 240), font=body_font)
             by += body_size + 16
-
-    # Safe-area footer indicator
-    foot_font = load_font(22, bold=False)
-    tone = str(scene.get("emotional_tone", "informative")).upper()
-    cam = str(scene.get("camera_motion", "zoom_in")).replace("_", " ").upper()
-    draw.text((margin, height - margin - 24), f"{tone}  |  {cam}", fill=(148, 163, 184), font=foot_font)
 
     img.save(str(out_png), "PNG")
     return out_png
@@ -369,21 +369,12 @@ def assemble_final_video(
             "-c:a", "aac",
             "-b:a", "192k",
             "-movflags", "+faststart",
-            "-shortest",
             str(out_mp4),
         ]
 
         res = subprocess.run(cmd, capture_output=True, text=True, timeout=240)
         if res.returncode != 0:
-            # Retry without mov_text subtitle stream if special characters caused mux warning
-            fallback_cmd = [
-                ff, "-y", "-i", str(concat_video), "-i", str(voice_audio_path),
-                "-map", "0:v:0", "-map", "1:a:0",
-                "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
-                "-movflags", "+faststart", "-shortest",
-                str(out_mp4),
-            ]
-            subprocess.run(fallback_cmd, check=True, capture_output=True, text=True, timeout=240)
+            raise RuntimeError("FFmpeg failed to mux audio or captions. Check input formats.")
 
     return {
         "output_video_path": str(out_mp4),

@@ -1,6 +1,7 @@
 """Hardware detection, live resource monitoring, and performance profile selection."""
 from __future__ import annotations
 
+from functools import lru_cache
 import os
 import platform
 import shutil
@@ -81,6 +82,15 @@ def find_ffprobe_executable() -> str | None:
     return None
 
 
+@lru_cache(maxsize=2)
+def probe_nvenc(ff: str) -> bool:
+    """An encoder listing alone cannot confirm driver compatibility."""
+    result = subprocess.run([ff, "-v", "error", "-nostdin", "-f", "lavfi",
+        "-i", "color=size=320x240:rate=24", "-frames:v", "1", "-c:v", "h264_nvenc",
+        "-f", "null", "-"], capture_output=True, timeout=8)
+    return result.returncode == 0
+
+
 def detect_gpu() -> dict[str, Any]:
     info: dict[str, Any] = {
         "available": False,
@@ -127,13 +137,7 @@ def detect_gpu() -> dict[str, Any]:
     ff = find_ffmpeg_executable()
     if info["available"] and ff:
         try:
-            enc = subprocess.check_output(
-                [ff, "-hide_banner", "-encoders"],
-                text=True,
-                timeout=5,
-                stderr=subprocess.STDOUT,
-            )
-            info["nvenc_supported"] = "h264_nvenc" in enc
+            info["nvenc_supported"] = probe_nvenc(ff)
         except Exception:
             info["nvenc_supported"] = False
     return info

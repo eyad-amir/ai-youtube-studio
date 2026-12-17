@@ -14,11 +14,11 @@ load_dotenv(BASE_DIR / ".env")
 class Settings:
     host: str = os.getenv("AIYT_HOST", "127.0.0.1")
     port: int = int(os.getenv("AIYT_PORT", "8765"))
-    data_dir: Path = Path(os.getenv("AIYT_DATA_DIR", str(BASE_DIR / "data"))).resolve()
-    projects_dir: Path = Path(os.getenv("AIYT_PROJECTS_DIR", str(BASE_DIR / "data" / "projects"))).resolve()
-    assets_dir: Path = Path(os.getenv("AIYT_ASSETS_DIR", str(BASE_DIR / "data" / "assets"))).resolve()
-    secrets_dir: Path = Path(os.getenv("AIYT_DATA_DIR", str(BASE_DIR / "data"))).resolve() / "secrets"
-    db_path: Path = Path(os.getenv("AIYT_DATA_DIR", str(BASE_DIR / "data"))).resolve() / "studio.db"
+    data_dir: Path = (BASE_DIR / os.getenv("AIYT_DATA_DIR", str(BASE_DIR / "data"))).resolve()
+    projects_dir: Path = (BASE_DIR / os.getenv("AIYT_PROJECTS_DIR", str(BASE_DIR / "data" / "projects"))).resolve()
+    assets_dir: Path = (BASE_DIR / os.getenv("AIYT_ASSETS_DIR", str(BASE_DIR / "data" / "assets"))).resolve()
+    secrets_dir: Path = (BASE_DIR / os.getenv("AIYT_DATA_DIR", str(BASE_DIR / "data"))).resolve() / "secrets"
+    db_path: Path = (BASE_DIR / os.getenv("AIYT_DATA_DIR", str(BASE_DIR / "data"))).resolve() / "studio.db"
     zero_cost_mode: bool = os.getenv("AIYT_ZERO_COST_MODE", "true").lower() == "true"
     performance_profile: str = os.getenv("AIYT_PERFORMANCE_PROFILE", "auto")
     max_cpu_threads: int = int(os.getenv("AIYT_MAX_CPU_THREADS", "6"))

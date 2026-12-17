@@ -48,7 +48,9 @@ def save_oauth_client(body: OAuthClientPayload) -> dict[str, Any]:
 @router.post("/oauth/client-json")
 async def upload_client_secret_json(file: UploadFile = File(...)) -> dict[str, Any]:
     try:
-        raw = await file.read()
+        raw = await file.read(16_777_217)
+        if len(raw) > 16_777_216:
+            raise ValueError("File exceeds 16 MiB")
         parsed = json.loads(raw.decode("utf-8"))
         return channel_service.youtube.save_client_secret_json(parsed)
     except Exception as exc:
@@ -66,21 +68,23 @@ def start_oauth(include_upload_scope: bool = False) -> dict[str, Any]:
 @router.get("/oauth/callback", response_class=HTMLResponse)
 def oauth_callback(code: str = "", state: str = "", error: str = "") -> str:
     if error:
-        return f"<html><body style='font-family:sans-serif;background:#0f172a;color:#f8fafc;padding:40px'><h2>Google OAuth Canceled / Error</h2><p>{error}</p><a href='/' style='color:#38bdf8'>Return to AI YouTube Studio</a></body></html>"
+        return f"<html><body style='font-family:sans-serif;background:#0f172a;color:#f8fafc;padding:40px'><h2>Google OAuth Canceled / Error</h2><p>Authorization canceled. Please retry.</p><a href='/' style='color:#38bdf8'>Return to AI YouTube Studio</a></body></html>"
     try:
         channel_service.youtube.complete_oauth_flow(code=code, state=state)
-        return "<html><body style='font-family:sans-serif;background:#0f172a;color:#f8fafc;padding:40px'><h2>YouTube Account Connected Successfully!</h2><p>You can close this tab or return to AI YouTube Studio to sync your channel.</p><script>setTimeout(()=>window.location.href='/',1500)</script></body></html>"
-    except Exception as exc:
-        return f"<html><body style='font-family:sans-serif;background:#0f172a;color:#f8fafc;padding:40px'><h2>OAuth Exchange Failed</h2><p>{exc}</p><a href='/' style='color:#38bdf8'>Return to AI YouTube Studio</a></body></html>"
+        return "<html><body style='font-family:sans-serif;background:#0f172a;color:#f8fafc;padding:40px'><h2>YouTube Account Connected Successfully!</h2><p>You can close this tab or return to AI YouTube Studio to sync your channel.</p><a href='/'>Return to Studio</a></body></html>"
+    except Exception:
+        return f"<html><body style='font-family:sans-serif;background:#0f172a;color:#f8fafc;padding:40px'><h2>OAuth Exchange Failed</h2><p>Request expired or invalid. Restart sign-in.</p><a href='/' style='color:#38bdf8'>Return to AI YouTube Studio</a></body></html>"
 
 
 @router.post("/oauth/disconnect")
 def disconnect_oauth(delete_channel_data: bool = False) -> dict[str, Any]:
-    return channel_service.youtube.disconnect(delete_channel_data=delete_channel_data)
+    if delete_channel_data:
+        raise HTTPException(400, "Disconnect preserves historical data")
+    return channel_service.youtube.disconnect()
 
 
 @router.post("/sync")
-def sync_channel(max_videos: int = 50) -> dict[str, Any]:
+def sync_channel(max_videos: int = Query(50, ge=1, le=5000)) -> dict[str, Any]:
     try:
         res = channel_service.youtube.sync_authenticated_channel(max_videos=max_videos)
         channel_service.set_active_channel(res["channel_id"])
@@ -93,7 +97,9 @@ def sync_channel(max_videos: int = 50) -> dict[str, Any]:
 @router.post("/import-csv")
 async def import_csv(file: UploadFile = File(...), channel_title: str = "My YouTube Channel") -> dict[str, Any]:
     try:
-        raw = await file.read()
+        raw = await file.read(16_777_217)
+        if len(raw) > 16_777_216:
+            raise ValueError("File exceeds 16 MiB")
         text = raw.decode("utf-8-sig", errors="replace")
         res = channel_service.youtube.import_studio_csv(text, channel_title=channel_title)
         channel_service.set_active_channel(res["channel_id"])

@@ -2,6 +2,13 @@
 from __future__ import annotations
 
 import sys
+import os
+import tempfile
+
+_runtime = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+for key in ("DATA", "PROJECTS", "ASSETS"):
+    os.environ[f"AIYT_{key}_DIR"] = os.path.join(_runtime.name, key)
+os.environ["GOOGLE_CLIENT_ID"] = os.environ["GOOGLE_CLIENT_SECRET"] = ""
 from pathlib import Path
 
 import pytest

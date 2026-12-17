@@ -8,11 +8,11 @@ from typing import Any
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.core.security import validate_safe_filename
-from app.database import db, utc_now_iso
-from app.providers.tts import convert_to_wav
+from app.database import db
+from app.providers.tts import analyze_wav_audio, convert_to_wav
 from app.services.asset_service import AssetService
 from app.services.production_service import ProductionService
 from app.services.publishing_service import PublishingService
@@ -38,7 +38,7 @@ class ProjectCreate(BaseModel):
     language: str = "en"
     channel_id: str | None = None
     recommendation_id: int | None = None
-    fps: int = 30
+    fps: int = Field(default=30, ge=12, le=60)
 
 
 class ResearchPayload(BaseModel):
@@ -52,7 +52,7 @@ class ScriptPayload(BaseModel):
 class VoicePayload(BaseModel):
     provider: str = "auto"
     voice_name: str = ""
-    speed: float = 1.0
+    speed: float = Field(default=1.0, ge=0.5, le=2.0)
 
 
 class SceneUpdatePayload(BaseModel):
@@ -164,17 +164,18 @@ async def upload_manual_voice(project_id: str, file: UploadFile = File(...)) -> 
         proj = production_service.get_project(project_id)
         safe = validate_safe_filename(file.filename or "voice.wav")
         proj_dir = Path(proj["project_dir"])
+        if Path(safe).suffix.lower() not in {".wav",".mp3",".m4a",".ogg"} or (file.size or 0) > 256 * 1024**2:
+            raise ValueError("Upload up to 256 MiB of WAV, MP3, M4A or OGG audio")
         raw_path = proj_dir / "audio" / f"manual_{safe}"
         raw_path.parent.mkdir(parents=True, exist_ok=True)
         with raw_path.open("wb") as f:
             shutil.copyfileobj(file.file, f)
         wav_path = proj_dir / "audio" / "voiceover.wav"
         convert_to_wav(raw_path, wav_path, normalize=True)
-        db.execute(
-            "UPDATE projects SET voice_provider = 'manual_audio', voice_name = ?, audio_path = ?, synthetic_disclosure = 0, stage = 'voiced', updated_at = ? WHERE id = ?",
-            (safe, str(wav_path), utc_now_iso(), project_id),
-        )
-        return {"audio_path": str(wav_path), "provider_used": "manual_audio", "synthetic_disclosure": False}
+        return production_service.attach_narration(project_id, wav_path, {
+            "audio_path": str(wav_path), "provider_used":"manual_audio",
+            "voice_used":safe,"synthetic_disclosure":False,"diagnostics":analyze_wav_audio(wav_path)
+        })
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -310,11 +311,13 @@ async def upload_asset(
     category: str = Form("general"),
     tags: str = Form(""),
     collection_name: str = Form("default"),
-    license_type: str = Form("user_owned"),
+    license_type: str = Form("unknown"),
     source_url: str = Form(""),
     attribution: str = Form(""),
 ) -> dict[str, Any]:
     try:
+        if not file.size or file.size > 2 * 1024**3:
+            raise ValueError("Expected a nonempty asset up to 2 GiB")
         with tempfile.NamedTemporaryFile(delete=False) as tmp:
             shutil.copyfileobj(file.file, tmp)
             tmp_path = Path(tmp.name)

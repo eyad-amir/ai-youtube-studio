@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
-from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -45,6 +46,27 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
+
+
+@app.middleware("http")
+async def protect_local_studio(request: Request, call_next):
+    origin = request.headers.get("origin")
+    allowed = {f"http://{host}:{port}" for host in ("localhost", "127.0.0.1")
+               for port in (settings.port, 5173)}
+    if (origin and origin not in allowed) or (
+        request.method not in ("GET", "HEAD", "OPTIONS")
+        and request.headers.get("sec-fetch-site") == "cross-site"
+    ):
+        return JSONResponse({"detail": "Local studio requests only"}, status_code=403)
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Content-Security-Policy"] = "object-src 'none'; script-src 'self'; base-uri 'none'"
+    return response
+
+
 app.include_router(routes_system.router)
 app.include_router(routes_channel.router)
 app.include_router(routes_strategy.router)
@@ -61,8 +83,8 @@ if FRONTEND_DIST.exists() and (FRONTEND_DIST / "index.html").exists():
     @app.get("/{full_path:path}")
     def serve_spa(full_path: str):
         if full_path.startswith("api/"):
-            return {"detail": "Not found"}
-        candidate = FRONTEND_DIST / full_path
-        if full_path and candidate.exists() and candidate.is_file():
+            raise HTTPException(404, "Not found")
+        candidate = (FRONTEND_DIST / full_path).resolve()
+        if full_path and candidate.is_relative_to(FRONTEND_DIST.resolve()) and candidate.is_file():
             return FileResponse(str(candidate))
         return FileResponse(str(FRONTEND_DIST / "index.html"))

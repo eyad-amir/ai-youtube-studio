@@ -5,7 +5,8 @@ import json
 from pathlib import Path
 from typing import Any
 
-from app.config import settings
+
+from app.core.security import sha256_file
 from app.database import Database, utc_now_iso
 from app.providers.youtube import YouTubeProvider
 from app.services.production_service import ProductionService
@@ -26,7 +27,9 @@ class PublishingService:
     ) -> dict[str, Any]:
         proj = self.production.get_project(project_id)
         qa = proj.get("qa_report") or {}
-        qa_passed = bool(qa.get("passed", False))
+        if privacy_status not in {"private", "unlisted", "public"}:
+            raise ValueError("Invalid visibility")
+        qa_passed = bool(qa.get("passed", False)) and proj["stage"] == "qa_complete"
         seo = proj.get("seo_metadata") or {}
         title = seo.get("recommended_title") or proj["title"]
         description = seo.get("description") or f"{proj['title']}\n\nGenerated with AI YouTube Studio."
@@ -44,7 +47,8 @@ class PublishingService:
                 title=excluded.title, description=excluded.description, tags_json=excluded.tags_json,
                 privacy_status=excluded.privacy_status, scheduled_publish_at=excluded.scheduled_publish_at,
                 synthetic_content_disclosure=excluded.synthetic_content_disclosure,
-                qa_passed=excluded.qa_passed, updated_at=excluded.updated_at
+                category_id=excluded.category_id, approval_status='pending_approval',
+                approved_at=NULL, approved_by=NULL, qa_passed=excluded.qa_passed, updated_at=excluded.updated_at
             """,
             (
                 project_id, proj.get("channel_id"), title, description,
@@ -83,11 +87,12 @@ class PublishingService:
 
     def publish_to_youtube(self, project_id: str) -> dict[str, Any]:
         pkg = self.get_package(project_id)
-        require_approval = self.db.get_setting("require_publish_approval", settings.require_publish_approval)
+        if pkg["upload_status"] != "not_uploaded":
+            raise ValueError("Upload already attempted. Reconcile with YouTube before retrying.")
 
         if not pkg["qa_passed"]:
             raise ValueError("Publishing blocked: QA checks did not pass.")
-        if require_approval and pkg["approval_status"] != "approved":
+        if pkg["approval_status"] != "approved":
             raise ValueError("Publishing blocked: Explicit user approval is required before uploading to YouTube.")
 
         proj = self.production.get_project(project_id)
@@ -95,6 +100,23 @@ class PublishingService:
         if not video_path or not Path(video_path).exists():
             raise ValueError("Rendered video file does not exist.")
 
+        if sha256_file(Path(video_path)) != proj["qa_report"].get("video_sha256"):
+            raise ValueError("Video changed or missing checksum. Run QA again.")
+        if not proj["qa_report"].get("passed") or proj["updated_at"] > pkg["approved_at"]:
+            raise ValueError("Project changed. Repeat QA and approval.")
+        if not pkg["channel_id"] or not self.db.fetch_one("SELECT 1 FROM channels WHERE id=? AND is_demo=0 AND data_source='youtube_api'", (pkg["channel_id"],)):
+            raise ValueError("Only projects linked to a synchronized YouTube channel can upload.")
+        if not self.youtube.get_oauth_status().get("upload_scope_granted"):
+            raise ValueError("Reconnect YouTube with upload access.")
+        with self.db.session() as conn:
+            changed = conn.execute(
+                """UPDATE publish_packages SET upload_status='uploading'
+                   WHERE project_id=? AND upload_status='not_uploaded'
+                   AND approval_status='approved' AND updated_at=?""",
+                (project_id, pkg["updated_at"]),
+            )
+            if changed.rowcount != 1:
+                raise ValueError("Package changed or already claimed")
         thumb_path = None
         for t in proj.get("thumbnails", []):
             if t.get("is_selected") and Path(t["file_path"]).exists():
@@ -111,6 +133,8 @@ class PublishingService:
                 privacy_status=pkg["privacy_status"],
                 scheduled_publish_at=pkg.get("scheduled_publish_at"),
                 thumbnail_path=thumb_path,
+                expected_channel=pkg["channel_id"],
+                synthetic=pkg["synthetic_content_disclosure"],
             )
             self.db.execute(
                 "UPDATE publish_packages SET youtube_video_id = ?, upload_status = 'uploaded', upload_error = '', updated_at = ? WHERE project_id = ?",
@@ -121,6 +145,6 @@ class PublishingService:
         except Exception as exc:
             self.db.execute(
                 "UPDATE publish_packages SET upload_status = 'failed', upload_error = ?, updated_at = ? WHERE project_id = ?",
-                (str(exc), utc_now_iso(), project_id),
+                (type(exc).__name__, utc_now_iso(), project_id),
             )
             raise

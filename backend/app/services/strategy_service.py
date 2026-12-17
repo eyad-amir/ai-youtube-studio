@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import statistics
+from difflib import SequenceMatcher
 from typing import Any
 
 from sklearn.cluster import KMeans
@@ -82,6 +83,8 @@ class StrategyService:
         ]
         n_clusters = min(5, max(2, len(videos) // 3))
         vec = TfidfVectorizer(max_features=300, ngram_range=(1, 2), min_df=1)
+        if not any(vec.build_analyzer()(doc) for doc in corpus):
+            return {"channel_id": ch["id"], "clusters": [], "videos_classified": 0}
         matrix = vec.fit_transform(corpus)
         km = KMeans(n_clusters=n_clusters, random_state=42, n_init=10)
         labels = km.fit_predict(matrix)
@@ -126,7 +129,8 @@ class StrategyService:
         return {"channel_id": ch["id"], "clusters": clusters_summary, "videos_classified": len(videos)}
 
     def _compute_opportunity_score(self, factors: dict[str, float], weights: dict[str, float]) -> float:
-        score = sum(max(0.0, min(100.0, factors.get(k, 50.0))) * w for k, w in weights.items())
+        active = {k: w for k, w in weights.items() if k in factors}
+        score = sum(max(0.0, min(100.0, factors[k])) * w for k, w in active.items()) / (sum(active.values()) or 1)
         return round(score, 1)
 
     def _classify_tier(self, score: float, historical_factor: float) -> str:
@@ -168,7 +172,7 @@ class StrategyService:
         ar_count = sum(1 for v in videos if any("\u0600" <= c <= "\u06FF" for c in v["title"]))
         use_arabic = ar_count >= len(videos) / 2 or pref_lang.startswith("ar")
 
-        median_vpd = statistics.median([v["views_per_day"] for v in videos]) or 1.0
+        median_vpd = statistics.median([v["views_per_day"] for v in videos if v["age_days"] is not None] or [1.0]) or 1.0
         by_cat: dict[str, list[dict[str, Any]]] = {}
         for v in videos:
             by_cat.setdefault(v.get("detected_topic") or "General", []).append(v)
@@ -194,13 +198,13 @@ class StrategyService:
         cat_stats.sort(key=lambda x: x["rel_vpd"] * 0.6 + (x["sub_1k"] / 20.0) * 0.4, reverse=True)
 
         # Pull competitor gaps & trends if present
-        trends = self.db.fetch_all("SELECT * FROM trends WHERE channel_id = ? ORDER BY relevance_score DESC LIMIT 4", (ch["id"],))
+        trends = self.db.fetch_all("SELECT * FROM trends WHERE channel_id = ? AND source_url LIKE 'https://%' AND datetime(detected_at) > datetime('now','-14 days') ORDER BY id DESC LIMIT 4", (ch["id"],))
         comp_gaps = self.db.fetch_all(
             """
             SELECT cv.topic, COUNT(*) as cnt, AVG(cv.views) as avg_views
             FROM competitor_videos cv
             JOIN competitors c ON c.id = cv.competitor_id
-            WHERE c.channel_id = ?
+            WHERE c.channel_id = ? AND cv.topic != 'Public Feed'
             GROUP BY cv.topic
             ORDER BY avg_views DESC LIMIT 3
             """,
@@ -217,7 +221,6 @@ class StrategyService:
             category: str,
             fmt: str,
             duration_sec: int,
-            factors: dict[str, float],
             evidence: list[str],
             effort: str,
             thumb_concept: str,
@@ -225,10 +228,37 @@ class StrategyService:
             reasoning: str,
             confidence: str,
         ) -> None:
+            peers = [v for v in by_cat.get(category, []) if v["age_days"] is not None]
+            if not peers and category in by_cat:
+                return
+            known = [v for v in peers if v["is_demo"] or v["metric_sources"].get("subscribers_gained") in {"studio_csv", "youtube_analytics_api"}]
+            if peers:
+                pace = statistics.median(v["views_per_day"] for v in peers)
+                factors = {
+                    "historical_performance": min(100, round(50 * pace / median_vpd, 1)),
+                    "confidence_quality": round(100 * len(peers) / (len(peers) + 3), 1),
+                }
+                evidence = [f"{len(peers)} dated uploads, median {pace:.1f} views/day vs channel {median_vpd:.1f}",
+                            f"Fastest upload: {max(peers, key=lambda v: v['views_per_day'])['title']}"]
+                if known:
+                    denominator = sum(v["metric_sources"].get("analytics_views", v["views"]) or 0 for v in known)
+                    if denominator:
+                        conversion = 1000 * sum(v["subscribers_gained"] for v in known) / denominator
+                        factors["subscriber_conversion"] = min(100, round(conversion * 4, 1))
+                        evidence.append(f"{conversion:.2f} subscribers per 1,000 views ({len(known)} uploads)")
+                confidence = "low" if len(peers) < 3 else "medium" if len(peers) < 8 else "high"
+                reasoning = f"Test this format against the category median of {pace:.1f} daily views. Small samples are exploratory."
+            else:
+                factors = {"confidence_quality": 0}
+                confidence = "low"
+                reasoning = "Exploratory idea. No dated category history available."
+            prior = [v["title"] for v in videos] + [r["title"] for r in created]
+            if any(SequenceMatcher(None, title.casefold(), other.casefold(), autojunk=False).ratio() >= .92 for other in prior):
+                return
             if title.lower() in rejected_titles:
                 return
             score = self._compute_opportunity_score(factors, weights)
-            tier = self._classify_tier(score, factors["historical_performance"])
+            tier = self._classify_tier(score, factors["historical_performance"]) if len(peers) >= 3 else "Experiment"
             tmpl = recommend_template_for_topic(title, category, fmt)
             rec_id = self.db.execute(
                 """
@@ -270,9 +300,6 @@ class StrategyService:
         # 1. Sequels & deep-dives on top-performing categories
         for idx, cs in enumerate(cat_stats[:3]):
             bv = cs["best_video"]
-            hist_score = min(98.0, max(25.0, 50.0 * cs["rel_vpd"]))
-            sub_score = min(96.0, max(25.0, cs["sub_1k"] * 4.2))
-            wt_score = min(95.0, 60.0 + (cs["avg_wt"] / 10000.0))
 
             if use_arabic:
                 title = f"الجزء الثاني / التحديث الشامل: {cs['category']} — تحليل أعمق بناءً على نجاح ({bv['title'][:42]})"
@@ -280,31 +307,16 @@ class StrategyService:
                 thumb = f"تباين عالي + مقارنة بصرية + 3 كلمات واضحة عن {cs['category']}"
                 reason = f"هذه الفئة تتفوق على متوسط القناة بمعدل {cs['rel_vpd']:.1f}x وتحول {cs['sub_1k']:.1f} مشترك لكل 1000 مشاهدة. النتائج المتوقعة تقديرية وليست مضمونة."
             else:
-                title = f"{cs['category']} Deep Dive & 2026 Follow-Up (Building on {bv['title'][:38]})"
-                hook = f"After seeing how strongly viewers responded to {bv['title'][:36]}, we tested the biggest unanswered question."
+                title = f"{cs['category']} Deep Dive & Follow-Up (Building on {bv['title'][:38]})"
+                hook = f"What changed since {bv['title'][:36]}? Let’s check the evidence."
                 thumb = f"High-contrast split comparison + 4-word curiosity headline for {cs['category']}"
                 reason = f"'{cs['category']}' outperforms channel median pace by {cs['rel_vpd']:.1f}x with {cs['sub_1k']:.1f} subs/1k views. Estimates are evidence-guided, not guaranteed."
 
-            factors = {
-                "historical_performance": round(hist_score, 1),
-                "audience_relevance": round(min(96.0, 68.0 + idx * -4 + cs["rel_vpd"] * 12), 1),
-                "search_trend_signal": 76.0,
-                "competition_inverse": 64.0,
-                "subscriber_conversion": round(sub_score, 1),
-                "watch_time_potential": round(wt_score, 1),
-                "production_ease": 74.0,
-                "content_freshness": 82.0,
-                "estimated_time_efficiency": 72.0,
-                "topic_unsaturated": 68.0,
-                "originality_potential": 84.0,
-                "confidence_quality": 85.0 if cs["count"] >= 3 else 62.0,
-            }
             add_idea(
                 title=title,
                 category=cs["category"],
                 fmt="long_form",
                 duration_sec=660,
-                factors=factors,
                 evidence=[
                     f"Category avg velocity: {cs['avg_vpd']:.1f} views/day ({cs['rel_vpd']:.1f}x channel median)",
                     f"Subscriber conversion: {cs['sub_1k']:.1f} subs per 1,000 views across {cs['count']} videos",
@@ -324,16 +336,11 @@ class StrategyService:
                     if use_arabic
                     else f"The 50-Second {cs['category']} Breakdown Most People Miss #Shorts"
                 )
-                short_factors = dict(factors)
-                short_factors["production_ease"] = 92.0
-                short_factors["estimated_time_efficiency"] = 94.0
-                short_factors["watch_time_potential"] = 58.0
                 add_idea(
                     title=short_title,
                     category=cs["category"],
                     fmt="short",
                     duration_sec=50,
-                    factors=short_factors,
                     evidence=[
                         f"Designed as a fast top-of-funnel feeder into your strongest category '{cs['category']}'.",
                         "Vertical 9:16 format with synchronized dynamic captions.",
@@ -347,26 +354,11 @@ class StrategyService:
 
         # 2. Trend & Competitor Gap Experiment ideas
         for t in trends[:2]:
-            factors = {
-                "historical_performance": 62.0,
-                "audience_relevance": round(float(t.get("relevance_score", 0.7)) * 100, 1),
-                "search_trend_signal": 90.0,
-                "competition_inverse": 70.0 if t.get("saturation_level") != "high" else 42.0,
-                "subscriber_conversion": 66.0,
-                "watch_time_potential": 70.0,
-                "production_ease": 75.0,
-                "content_freshness": 95.0,
-                "estimated_time_efficiency": 74.0,
-                "topic_unsaturated": 78.0 if t.get("saturation_level") == "low" else 58.0,
-                "originality_potential": 82.0,
-                "confidence_quality": 60.0,
-            }
             add_idea(
                 title=f"Trend Analysis: {t['topic']}" if not use_arabic else f"تحليل ترند: {t['topic']} — الصورة الكاملة بالمصادر",
                 category=cat_stats[0]["category"] if cat_stats else "Trending",
                 fmt="long_form",
                 duration_sec=480,
-                factors=factors,
                 evidence=[f"Trend detected via {t['source']} (saturation: {t['saturation_level']})"],
                 effort="Medium (timely research + data graphics)",
                 thumb_concept="Clean data-focused badge + bold headline",
@@ -376,26 +368,11 @@ class StrategyService:
             )
 
         for g in comp_gaps[:1]:
-            factors = {
-                "historical_performance": 55.0,
-                "audience_relevance": 74.0,
-                "search_trend_signal": 78.0,
-                "competition_inverse": 68.0,
-                "subscriber_conversion": 65.0,
-                "watch_time_potential": 72.0,
-                "production_ease": 70.0,
-                "content_freshness": 80.0,
-                "estimated_time_efficiency": 68.0,
-                "topic_unsaturated": 76.0,
-                "originality_potential": 86.0,
-                "confidence_quality": 58.0,
-            }
             add_idea(
                 title=f"Original Take on Underserved Topic: {g['topic']}",
                 category=g["topic"],
                 fmt="long_form",
                 duration_sec=600,
-                factors=factors,
                 evidence=[f"Competitor public average: {g['avg_views']:,.0f} views across {g['cnt']} public videos; gap in your library."],
                 effort="Medium",
                 thumb_concept="Original differentiated angle — avoid imitating competitor layouts",
@@ -405,28 +382,13 @@ class StrategyService:
             )
 
         # 3. Explicitly surface weak category as "Reconsider" so user gets full portfolio guidance
-        if len(cat_stats) >= 3 and cat_stats[-1]["rel_vpd"] < 0.55:
+        if len(cat_stats) >= 3 and cat_stats[-1]["count"] >= 3 and cat_stats[-1]["rel_vpd"] < 0.55:
             weak = cat_stats[-1]
-            factors = {
-                "historical_performance": round(max(15.0, weak["rel_vpd"] * 45.0), 1),
-                "audience_relevance": 38.0,
-                "search_trend_signal": 45.0,
-                "competition_inverse": 45.0,
-                "subscriber_conversion": round(min(50.0, weak["sub_1k"] * 4.0), 1),
-                "watch_time_potential": 35.0,
-                "production_ease": 65.0,
-                "content_freshness": 50.0,
-                "estimated_time_efficiency": 55.0,
-                "topic_unsaturated": 40.0,
-                "originality_potential": 50.0,
-                "confidence_quality": 70.0 if weak["count"] >= 2 else 45.0,
-            }
             add_idea(
                 title=f"[Reconsider Category] {weak['category']} — Pause or Reformat",
                 category=weak["category"],
                 fmt="long_form",
                 duration_sec=480,
-                factors=factors,
                 evidence=[
                     f"Historically averaged {weak['avg_vpd']:.1f} views/day ({weak['rel_vpd']:.2f}x channel median)",
                     f"Low subscriber conversion: {weak['sub_1k']:.1f} subs per 1,000 views.",
@@ -458,6 +420,8 @@ class StrategyService:
         row = self.db.fetch_one("SELECT * FROM content_recommendations WHERE id = ?", (rec_id,))
         if not row:
             raise ValueError(f"Recommendation not found: {rec_id}")
+        if status not in {"approved","rejected"} or row["status"] == "in_production":
+            raise ValueError("Invalid recommendation decision")
         self.db.execute(
             "UPDATE content_recommendations SET status = ?, user_feedback = ?, updated_at = ? WHERE id = ?",
             (status, feedback, utc_now_iso(), rec_id),

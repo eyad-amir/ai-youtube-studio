@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from app.core.hardware import find_ffmpeg_executable, find_ffprobe_executable
+from app.core.security import sha256_file
 from app.database import Database, utc_now_iso
 from app.providers.stt import validate_srt_file
 from app.providers.tts import analyze_wav_audio
@@ -27,6 +28,7 @@ def probe_media_streams(video_path: Path) -> dict[str, Any]:
             )
             data = json.loads(out)
             streams = data.get("streams", [])
+            subs = next((s for s in streams if s.get("codec_type") == "subtitle"), {})
             v_stream = next((s for s in streams if s.get("codec_type") == "video"), None)
             a_stream = next((s for s in streams if s.get("codec_type") == "audio"), None)
             fmt = data.get("format", {})
@@ -37,6 +39,7 @@ def probe_media_streams(video_path: Path) -> dict[str, Any]:
                 "height": int(v_stream.get("height", 0)) if v_stream else 0,
                 "video_codec": v_stream.get("codec_name") if v_stream else None,
                 "has_audio": bool(a_stream),
+                "subtitle_duration_sec": float(subs.get("duration") or 0),
                 "audio_codec": a_stream.get("codec_name") if a_stream else None,
                 "duration_sec": round(float(fmt.get("duration", 0.0)), 2),
                 "video_duration_sec": round(float(v_stream.get("duration", fmt.get("duration", 0.0))), 2) if v_stream else 0.0,
@@ -49,7 +52,7 @@ def probe_media_streams(video_path: Path) -> dict[str, Any]:
     # Fallback: parse `ffmpeg -i` stderr when standalone ffprobe is absent (imageio-ffmpeg bundle)
     ff = find_ffmpeg_executable()
     if not ff:
-        return {"exists": True, "playable": video_path.stat().st_size > 10000}
+        return {"exists": True, "playable": False, "error": "FFmpeg unavailable"}
     res = subprocess.run([ff, "-hide_banner", "-i", str(video_path)], capture_output=True, text=True, timeout=20)
     info_txt = res.stderr
     dur_m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", info_txt)
@@ -143,12 +146,17 @@ class QAService:
         srt_val = validate_srt_file(srt_path)
         add_check("technical", "Valid synchronized subtitles (SRT)", bool(srt_val.get("valid")), f"{srt_val.get('cue_count', 0)} cues; errors: {srt_val.get('errors', [])}", severity="warning")
 
+        if "subtitle_duration_sec" in probe and srt_val.get("valid"):
+            add_check("technical","Embedded captions reach the last scene",
+                      probe["subtitle_duration_sec"] >= probe.get("audio_duration_sec",0)-1,
+                      f"Subtitle duration {probe['subtitle_duration_sec']:.2f}s")
+
         # 4. Content & Compliance Checks
         sources = json.loads(proj.get("sources_json") or "[]")
         has_sources = len(sources) > 0
         has_unverified = any(s.get("reliability") == "unverified_draft" for s in sources)
-        add_check("content", "Source manifest present (sources.json)", has_sources, f"{len(sources)} sources documented", severity="blocker")
-        add_check("content", "External/creator fact verification", not has_unverified, "All claims backed by verified sources" if not has_unverified else "Contains offline draft source — human fact-check recommended before publishing", severity="warning")
+        add_check("content", "Source manifest present (sources.json)", has_sources and any(s.get("reliability") != "unverified_draft" for s in sources), f"{len(sources)} sources documented", severity="blocker")
+        add_check("content", "External/creator fact verification", not has_unverified, "Manifest supplied. Human claim review required." if not has_unverified else "Contains offline draft source — human fact-check recommended before publishing", severity="warning")
 
         script = (proj.get("script_text") or "").strip()
         add_check("content", "Script populated & non-empty", len(script) >= 40, f"Script length: {len(script)} chars")
@@ -158,7 +166,7 @@ class QAService:
         for s in scenes:
             if s.get("asset_id"):
                 a = self.db.fetch_one("SELECT license_verified FROM assets WHERE id = ?", (s["asset_id"],))
-                if a and not a["license_verified"]:
+                if not a or not a["license_verified"]:
                     unverified_assets += 1
         add_check("compliance", "All referenced visual assets have verified licenses", unverified_assets == 0, f"{unverified_assets} unverified assets referenced", severity="blocker")
 
@@ -174,6 +182,7 @@ class QAService:
             "warnings": warnings,
             "checks": checks,
             "media_probe": probe,
+            "video_sha256": sha256_file(video_path) if video_path.is_file() else None,
             "audio_diagnostics": wav_diag,
             "compliance_note": "Automated QA verifies technical integrity and documented asset licenses; it does not constitute legal copyright clearance or guarantee YouTube monetization eligibility.",
         }

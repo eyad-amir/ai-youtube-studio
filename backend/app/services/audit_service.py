@@ -77,11 +77,14 @@ class AuditService:
             rel_perf = avg_vpd / max(0.1, median_vpd)
             conf = "high" if len(items) >= 4 else ("medium" if len(items) >= 2 else "low")
 
-            if rel_perf >= 1.15 and sub_per_1k >= 12.0:
+            if len(items) < 3 or any(x["age_days"] is None for x in items):
+                action = "Insufficient Data"
+                conf = "low"
+            elif rel_perf >= 1.15 and sub_per_1k >= 12.0:
                 action = "Continue & Double Down"
             elif rel_perf >= 0.9:
                 action = "Continue / Optimize"
-            elif len(items) <= 2:
+            elif rel_perf >= 0.65:
                 action = "Test with Clearer Angle"
             else:
                 action = "Reduce / Reconsider"

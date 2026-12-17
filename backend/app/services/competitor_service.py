@@ -38,7 +38,7 @@ class CompetitorService:
         handle: str = "",
         url: str = "",
         subscriber_count: int = 0,
-        upload_freq_per_week: float = 2.0,
+        upload_freq_per_week: float = 0.0,
         topics: list[str] | None = None,
         notes: str = "",
         channel_id: str | None = None,
@@ -107,6 +107,17 @@ class CompetitorService:
 
     def fetch_public_rss_videos(self, competitor_id: str, youtube_channel_id: str) -> dict[str, Any]:
         """Fetches strictly public uploads via official YouTube public Atom RSS feed (zero quota, public only)."""
+        youtube_channel_id = youtube_channel_id.strip()
+        if not re.fullmatch(r"UC[\w-]{22}", youtube_channel_id, re.ASCII):
+            return {"imported":0,"error":"Provide a valid UC channel ID"}
+        if not self.db.fetch_one("SELECT 1 FROM competitors WHERE id=?", (competitor_id,)):
+            return {"imported":0,"error":"Unknown competitor"}
+        from datetime import datetime,timezone
+        key = f"feed:{competitor_id}"
+        previous=self.db.get_setting(key) or {}
+        now=datetime.now(timezone.utc)
+        if previous.get("channel") == youtube_channel_id and now.timestamp()-previous.get("time",0)<1800:
+            return {"imported":0,"cached":True}
         feed_url = f"https://www.youtube.com/feeds/videos.xml?channel_id={youtube_channel_id.strip()}"
         imported = 0
         try:
@@ -137,6 +148,7 @@ class CompetitorService:
             "UPDATE competitors SET avg_views = (SELECT COALESCE(AVG(views), 0) FROM competitor_videos WHERE competitor_id = ?), last_analyzed_at = ? WHERE id = ?",
             (competitor_id, utc_now_iso(), competitor_id),
         )
+        self.db.set_setting(key, {"channel":youtube_channel_id,"time":now.timestamp()})
         return {"imported": imported, "feed_url": feed_url}
 
     def delete_competitor(self, competitor_id: str) -> bool:
@@ -150,7 +162,7 @@ class CompetitorService:
             raise ValueError("No active channel.")
         videos = self.channel_service.get_videos(ch["id"])
         cats = list(dict.fromkeys([v.get("detected_topic") or "General" for v in videos]))[:4]
-        keywords = custom_keywords or cats or ["Technology", "Gaming"]
+        keywords = custom_keywords or [c for c in cats if c not in ("General","Uncategorized")]
 
         discovered: list[dict[str, Any]] = []
         now = utc_now_iso()
@@ -172,29 +184,17 @@ class CompetitorService:
                                         "topic": headline,
                                         "source": "Google News Public RSS",
                                         "source_url": link,
-                                        "relevance_score": 0.82,
-                                        "saturation_level": "medium",
+                                        "relevance_score": None,
+                                        "saturation_level": "unknown",
                                         "summary": f"Public news signal matched to channel category '{kw}'.",
                                     }
                                 )
             except Exception:
                 pass
 
-        # Always add structured evergreen/seasonal topic angles derived from channel categories if offline
-        if not discovered:
-            for kw in keywords[:3]:
-                discovered.append(
-                    {
-                        "topic": f"2026 Buyer & Deep-Dive Guide: {kw}",
-                        "source": "Local Channel Niche Signal (Offline Mode)",
-                        "source_url": "",
-                        "relevance_score": 0.78,
-                        "saturation_level": "low",
-                        "summary": f"Generated offline from your channel's observed category '{kw}'. Connect internet to pull live RSS headlines.",
-                    }
-                )
-
         for d in discovered:
+            if self.db.fetch_one("SELECT 1 FROM trends WHERE channel_id=? AND source_url=?", (ch["id"],d["source_url"])):
+                continue
             self.db.execute(
                 """
                 INSERT INTO trends (channel_id, topic, source, source_url, relevance_score, saturation_level, summary, detected_at)
@@ -228,7 +228,8 @@ class CompetitorService:
             c["videos"] = vids
             for v in vids:
                 tp = v.get("topic") or "General"
-                comp_topic_map.setdefault(tp, []).append(int(v.get("views", 0)))
+                if tp != "Public Feed":
+                    comp_topic_map.setdefault(tp, []).append(int(v.get("views", 0)))
                 pat = v.get("title_pattern") or "Other"
                 pattern_counts[pat] = pattern_counts.get(pat, 0) + 1
 

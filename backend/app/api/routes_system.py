@@ -65,18 +65,23 @@ def get_settings() -> dict[str, Any]:
         "pronunciation_dictionary": {},
     }
     saved = db.get_all_settings()
-    defaults.update(saved)
+    defaults.update({k: v for k, v in saved.items() if k in defaults})
+    defaults["require_publish_approval"] = True
     return defaults
 
 
 @router.put("/settings")
 def update_settings(body: SettingsUpdate) -> dict[str, Any]:
+    if body.updates.keys() - (get_settings().keys() - {"require_publish_approval", "ollama_base_url", "zero_cost_mode"}):
+        raise HTTPException(400, "Unknown or protected setting")
     # Never allow secrets to be stored in plain settings
     forbidden = {"google_client_secret", "refresh_token", "access_token", "password"}
     for k, v in body.updates.items():
         if k.lower() in forbidden:
             raise HTTPException(status_code=400, detail=f"Key '{k}' must be stored via encrypted credential endpoint.")
         if k in ("projects_dir", "assets_dir") and isinstance(v, str) and v.strip():
+            if not Path(v).is_absolute() or v.startswith(("\\", "//")):
+                raise HTTPException(400, "Use an absolute local storage path")
             Path(v.strip()).mkdir(parents=True, exist_ok=True)
         db.set_setting(k, v)
     return get_settings()

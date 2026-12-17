@@ -31,7 +31,7 @@ class CompetitorCreate(BaseModel):
     handle: str = ""
     url: str = ""
     subscriber_count: int = 0
-    upload_freq_per_week: float = 2.0
+    upload_freq_per_week: float = 0.0
     topics: list[str] = []
     notes: str = ""
     sample_videos: list[dict[str, Any]] = []

@@ -7,7 +7,7 @@ from app.main import app
 
 
 def test_api_health_hardware_providers_and_frontend():
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1:8765") as client:
         h = client.get("/api/system/health")
         assert h.status_code == 200
         assert h.json()["status"] == "ok"

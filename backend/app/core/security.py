@@ -14,7 +14,7 @@ from cryptography.fernet import Fernet
 from app.config import settings
 
 ALLOWED_UPLOAD_EXTENSIONS = {
-    ".png", ".jpg", ".jpeg", ".webp", ".svg",
+    ".png", ".jpg", ".jpeg", ".webp",
     ".mp4", ".mov", ".mkv", ".webm",
     ".mp3", ".wav", ".ogg", ".m4a",
     ".csv", ".json", ".srt", ".txt",
@@ -35,6 +35,26 @@ PROMPT_INJECTION_PATTERNS = [
 ]
 
 
+def _dpapi(raw: bytes, protect: bool) -> bytes:
+    import ctypes as ct
+    from ctypes import wintypes
+
+    class Blob(ct.Structure):
+        _fields_ = [("size", wintypes.DWORD), ("data", ct.c_void_p)]
+
+    buffer = ct.create_string_buffer(raw)
+    source = Blob(len(raw), ct.addressof(buffer))
+    result = Blob()
+    api = ct.windll.crypt32
+    operation = api.CryptProtectData if protect else api.CryptUnprotectData
+    if not operation(ct.byref(source), None, None, None, None, 1, ct.byref(result)):
+        raise ct.WinError()
+    try:
+        return ct.string_at(result.data, result.size)
+    finally:
+        ct.windll.kernel32.LocalFree(ct.c_void_p(result.data))
+
+
 class CredentialVault:
     """Encrypts and decrypts local OAuth secrets and tokens using a local Fernet key."""
 
@@ -45,9 +65,23 @@ class CredentialVault:
 
     def _load_or_create_key(self) -> bytes:
         if self.key_path.exists():
-            return self.key_path.read_bytes().strip()
+            stored = self.key_path.read_bytes()
+            if stored.startswith(b"DPAPI:"):
+                return _dpapi(stored[6:], False)
+            key = stored.strip()
+            Fernet(key)
+            if os.name == "nt":
+                import tempfile
+                wrapped = _dpapi(key, True)
+                if _dpapi(wrapped, False) != key:
+                    raise RuntimeError("Key protection verification failed")
+                with tempfile.NamedTemporaryFile(dir=self.key_path.parent, delete=False) as tmp:
+                    tmp.write(b"DPAPI:" + wrapped)
+                os.replace(tmp.name, self.key_path)
+            return key
         key = Fernet.generate_key()
-        self.key_path.write_bytes(key)
+        with self.key_path.open("xb") as key_file:
+            key_file.write(b"DPAPI:" + _dpapi(key, True) if os.name == "nt" else key)
         try:
             os.chmod(self.key_path, 0o600)
         except Exception:

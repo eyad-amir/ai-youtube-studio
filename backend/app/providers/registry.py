@@ -98,10 +98,10 @@ def get_provider_catalog() -> list[dict[str, Any]]:
             "requires_internet": False,
             "has_quota": False,
             "requires_credentials": False,
-            "available": has_piper,
+            "available": False,
             "egyptian_arabic_support": False,
-            "license_notes": "MIT license (ONNX voice models carry individual open licenses).",
-            "limitations": "Supports MSA Arabic (ar_JO) and English offline; does not currently ship native Egyptian Arabic.",
+            "license_notes": "Check the CLI version and each voice model license before use.",
+            "limitations": "External CLI detected, adapter unavailable." if has_piper else "Adapter unavailable. Import a recording manually.",
         },
         {
             "id": "manual_audio",

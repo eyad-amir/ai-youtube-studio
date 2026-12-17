@@ -65,6 +65,6 @@ class ShortsService:
             "approval_required": True,
         }
         if render_now:
-            self.production.step_generate_voice(short_proj["id"])
+            self.production.step_generate_voice(short_proj["id"], provider="windows_sapi" if src.get("voice_provider") == "windows_sapi" else "auto")
             result["render"] = self.production.step_render_video(short_proj["id"])
         return result

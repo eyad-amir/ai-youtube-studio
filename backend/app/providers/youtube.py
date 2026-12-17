@@ -1,6 +1,8 @@
 """Official Google OAuth 2.0, YouTube Data & Analytics APIs, and Studio CSV fallback."""
 from __future__ import annotations
 
+import time
+import hashlib
 import csv
 import io
 import json
@@ -119,18 +121,21 @@ class YouTubeProvider:
             include_granted_scopes="true",
             prompt="consent",
         )
-        self._pending_flows[state] = {"scopes": scopes, "created_at": utc_now_iso()}
+        now = time.monotonic()
+        self._pending_flows = {k: v for k, v in self._pending_flows.items() if v["expires"] > now}
+        self._pending_flows[state] = {"flow": flow, "scopes": scopes, "expires": now + 600}
         return {"authorization_url": auth_url, "state": state, "scopes": scopes}
 
     def complete_oauth_flow(self, code: str, state: str | None = None) -> dict[str, Any]:
         cfg = self.get_client_config()
         if not cfg:
             raise ValueError("Google OAuth client configuration missing.")
-        from google_auth_oauthlib.flow import Flow
 
         pending = self._pending_flows.pop(state, None) if state else None
-        scopes = pending["scopes"] if pending else list(READONLY_SCOPES)
-        flow = Flow.from_client_config(cfg, scopes=scopes, redirect_uri=settings.google_redirect_uri)
+        if not pending or not code or pending["expires"] <= time.monotonic():
+            raise ValueError("Invalid or expired OAuth state")
+        scopes = pending["scopes"]
+        flow = pending["flow"]
         flow.fetch_token(code=code)
         creds = flow.credentials
         token_dict = {
@@ -139,7 +144,7 @@ class YouTubeProvider:
             "token_uri": creds.token_uri,
             "client_id": creds.client_id,
             "client_secret": creds.client_secret,
-            "scopes": list(creds.scopes or scopes),
+            "scopes": list(creds.granted_scopes or creds.scopes or scopes),
             "expiry": creds.expiry.isoformat() if creds.expiry else None,
         }
         self._store_token(token_dict)
@@ -176,6 +181,11 @@ class YouTubeProvider:
             client_secret=data.get("client_secret"),
             scopes=data.get("scopes", READONLY_SCOPES),
         )
+        if data.get("expiry"):
+            expiry = datetime.fromisoformat(data["expiry"])
+            creds.expiry = expiry.astimezone(timezone.utc).replace(tzinfo=None) if expiry.tzinfo else expiry
+        if creds.expired and not creds.refresh_token:
+            raise ValueError("YouTube session expired. Please reconnect.")
         if creds.expired and creds.refresh_token:
             creds.refresh(Request())
             data["token"] = creds.token
@@ -184,9 +194,11 @@ class YouTubeProvider:
         return creds
 
     def disconnect(self, delete_channel_data: bool = False) -> dict[str, Any]:
-        self.db.execute("DELETE FROM oauth_credentials WHERE provider = 'google_oauth_token'")
         if delete_channel_data:
-            self.db.execute("DELETE FROM channels WHERE is_demo = 0")
+            raise ValueError("Bulk deletion is disabled. Disconnect without deleting your history.")
+        self._pending_flows.clear()
+        self.db.execute("DELETE FROM oauth_credentials WHERE provider = 'google_oauth_token'")
+
         return {"disconnected": True, "channel_data_deleted": delete_channel_data}
 
     def sync_authenticated_channel(self, max_videos: int = 50) -> dict[str, Any]:
@@ -223,7 +235,7 @@ class YouTubeProvider:
                 country=excluded.country, thumbnail_url=excluded.thumbnail_url, banner_url=excluded.banner_url,
                 subscriber_count=excluded.subscriber_count, view_count=excluded.view_count,
                 video_count=excluded.video_count, is_demo=0, data_source='youtube_api',
-                raw_json=excluded.raw_json, last_synced_at=excluded.last_synced_at
+                raw_json=excluded.raw_json
             """,
             (
                 ch_id,
@@ -238,7 +250,7 @@ class YouTubeProvider:
                 int(stats.get("viewCount", 0)),
                 int(stats.get("videoCount", 0)),
                 json.dumps(ch, ensure_ascii=False),
-                now,
+                "",
             ),
         )
 
@@ -268,23 +280,26 @@ class YouTubeProvider:
             yta = build("youtubeAnalytics", "v2", credentials=creds, cache_discovery=False)
             end_date = datetime.now(timezone.utc).strftime("%Y-%m-%d")
             start_date = (datetime.now(timezone.utc) - timedelta(days=365)).strftime("%Y-%m-%d")
-            rep = yta.reports().query(
-                ids="channel==MINE",
-                startDate=start_date,
-                endDate=end_date,
-                dimensions="video",
-                metrics="views,estimatedMinutesWatched,averageViewDuration,averageViewPercentage,subscribersGained,subscribersLost",
-                maxResults=200,
-                sort="-views",
-            ).execute()
-            headers = [h["name"] for h in rep.get("columnHeaders", [])]
-            for row in rep.get("rows", []):
-                rec = dict(zip(headers, row))
-                per_video_analytics[str(rec["video"])] = rec
+            for offset in range(1, max(201, len(video_ids)+1), 200):
+                rep = yta.reports().query(
+                    ids="channel==MINE",
+                    startDate=start_date,
+                    endDate=end_date,
+                    dimensions="video",
+                    metrics="views,estimatedMinutesWatched,averageViewDuration,averageViewPercentage,subscribersGained,subscribersLost",
+                    maxResults=200, startIndex=offset,
+                    sort="-views",
+                ).execute()
+                headers = [h["name"] for h in rep.get("columnHeaders", [])]
+                for row in rep.get("rows", []):
+                    rec = dict(zip(headers, row))
+                    per_video_analytics[str(rec["video"])] = rec
+                if len(rep.get("rows", [])) < 200 or all(vid in per_video_analytics for vid in video_ids):
+                    break
         except HttpError as exc:
             analytics_warnings.append(f"YouTube Analytics API partial/unavailable ({exc.resp.status}): using Data API stats + Studio CSV fallback.")
         except Exception as exc:
-            analytics_warnings.append(f"YouTube Analytics API skipped: {exc}")
+            analytics_warnings.append(f"YouTube Analytics API skipped ({type(exc).__name__})")
 
         imported = 0
         for i in range(0, len(video_ids), 50):
@@ -299,6 +314,10 @@ class YouTubeProvider:
                 an = per_video_analytics.get(vid, {})
                 sources = {
                     "views": "youtube_data_api",
+                    "analytics_views": an.get("views"),
+                    "analytics_start": start_date if an else None,
+                    "analytics_end": end_date if an else None,
+                    "subscribers_gained": "youtube_analytics_api" if an else "unavailable",
                     "likes": "youtube_data_api",
                     "comments": "youtube_data_api",
                     "watch_time_minutes": "youtube_analytics_api" if an else "unavailable_requires_analytics_or_csv",
@@ -348,12 +367,13 @@ class YouTubeProvider:
                     ),
                 )
                 imported += 1
+        self.db.execute("UPDATE channels SET last_synced_at=? WHERE id=?", (utc_now_iso(), ch_id))
 
         return {
             "channel_id": ch_id,
             "channel_title": snip.get("title", "My Channel"),
             "videos_imported": imported,
-            "analytics_enriched": len(per_video_analytics),
+            "analytics_enriched": sum(vid in per_video_analytics for vid in video_ids),
             "warnings": analytics_warnings,
             "csv_recommended_for": ["impressions", "ctr_percent", "returning_viewers", "new_viewers"],
         }
@@ -368,9 +388,12 @@ class YouTubeProvider:
             return re.sub(r"[^a-z0-9]+", "_", k.lower()).strip("_")
 
         now = utc_now_iso()
+        headers = {norm_key(k) for k in reader.fieldnames}
+        if not headers.intersection({"video_title", "title", "video"}) or "views" not in headers:
+            raise ValueError("Expected Studio table data with Video title and Views columns")
         target_ch = channel_id
         if not target_ch:
-            existing = self.db.fetch_one("SELECT id FROM channels WHERE is_demo = 0 ORDER BY last_synced_at DESC LIMIT 1")
+            existing = self.db.fetch_one("SELECT id FROM channels WHERE is_demo = 0 AND id = ?", (self.db.get_setting("active_channel_id"),))
             if existing:
                 target_ch = existing["id"]
             else:
@@ -391,10 +414,16 @@ class YouTubeProvider:
 
         for idx, raw_row in enumerate(reader):
             row = {norm_key(k): (v or "").strip() for k, v in raw_row.items() if k}
-            vid = row.get("content") or row.get("video_id") or row.get("id") or f"csv_vid_{idx+1}"
+            vid = row.get("content") or row.get("video_id") or row.get("id")
             title = row.get("video_title") or row.get("title") or row.get("video") or ""
-            if not title or vid.lower() == "total" or title.lower() == "total":
+            if not title or (vid or "").lower() == "total" or title.lower() == "total":
                 continue
+
+            if not vid:
+                vid = "csv_" + hashlib.sha256(f"{target_ch}|{title}|{row.get('video_publish_time', '')}".encode()).hexdigest()[:24]
+            owner = self.db.fetch_one("SELECT channel_id FROM videos WHERE id=?", (vid,))
+            if owner and owner["channel_id"] != target_ch:
+                raise ValueError("Video ID belongs to another channel. Check the CSV source.")
 
             def to_int(val: str | None) -> int:
                 if not val or val in {"-", "--", "N/A"}:
@@ -436,8 +465,8 @@ class YouTubeProvider:
             watch_min = (watch_hours * 60.0) if watch_hours is not None else float(to_opt_float(row.get("watch_time_minutes")) or 0.0)
             avg_dur = to_sec(row.get("average_view_duration") or row.get("avg_view_duration"))
             avg_pct = to_opt_float(row.get("average_percentage_viewed") or row.get("avg_percentage_viewed"))
-            dur_sec = int(to_sec(row.get("duration") or row.get("video_duration"))) or (int(avg_dur * 2) if avg_dur else 480)
-            subs = to_int(row.get("subscribers") or row.get("subscribers_gained"))
+            dur_sec = int(to_sec(row.get("duration") or row.get("video_duration")))
+            subs = to_int(row.get("subscribers_gained"))
             likes = to_int(row.get("likes"))
             comments = to_int(row.get("comments") or row.get("comments_added"))
             impressions = to_opt_int(row.get("impressions"))
@@ -445,12 +474,19 @@ class YouTubeProvider:
             ret_viewers = to_opt_int(row.get("returning_viewers"))
             new_viewers = to_opt_int(row.get("new_viewers"))
             revenue = to_opt_float(row.get("your_estimated_revenue_usd") or row.get("estimated_revenue"))
-            pub = row.get("video_publish_time") or row.get("published_at") or now
-            fmt = "short" if 0 < dur_sec <= 61 else "long_form"
+            pub = row.get("video_publish_time") or row.get("published_at") or ""
+            for pattern in ("%b %d, %Y", "%B %d, %Y"):
+                try:
+                    pub = datetime.strptime(pub, pattern).date().isoformat()
+                    break
+                except ValueError:
+                    continue
+            fmt = "short" if 0 < dur_sec <= 61 else ("long_form" if dur_sec else "unknown")
 
             sources = {
                 "views": "studio_csv",
-                "watch_time_minutes": "studio_csv",
+                "watch_time_minutes": "studio_csv" if watch_hours is not None or row.get("watch_time_minutes") else "unavailable",
+                "subscribers_gained": "studio_csv" if row.get("subscribers_gained") else "unavailable",
                 "impressions": "studio_csv" if impressions is not None else "unavailable",
                 "ctr_percent": "studio_csv" if ctr is not None else "unavailable",
                 "returning_viewers": "studio_csv" if ret_viewers is not None else "unavailable",
@@ -491,17 +527,19 @@ class YouTubeProvider:
             total_views += views
             total_subs += subs
 
+        if not imported:
+            raise ValueError("No video rows found")
         # Update channel aggregates if csv_channel_local
         self.db.execute(
             """
             UPDATE channels
             SET video_count = (SELECT COUNT(*) FROM videos WHERE channel_id = ?),
                 view_count = MAX(view_count, ?),
-                subscriber_count = MAX(subscriber_count, ?),
+
                 last_synced_at = ?
             WHERE id = ?
             """,
-            (target_ch, total_views, total_subs, now, target_ch),
+            (target_ch, total_views, now, target_ch),
         )
         return {
             "channel_id": target_ch,
@@ -520,6 +558,8 @@ class YouTubeProvider:
         privacy_status: str = "private",
         scheduled_publish_at: str | None = None,
         thumbnail_path: str | None = None,
+        expected_channel: str | None = None,
+        synthetic: bool = False,
     ) -> dict[str, Any]:
         creds = self.get_credentials()
         if not creds:
@@ -531,7 +571,12 @@ class YouTubeProvider:
         from googleapiclient.http import MediaFileUpload
 
         yt = build("youtube", "v3", credentials=creds, cache_discovery=False)
-        status_body: dict[str, Any] = {"privacyStatus": privacy_status}
+        if not expected_channel:
+            raise ValueError("Choose a synchronized YouTube channel before publishing.")
+        accounts = yt.channels().list(part="id", mine=True).execute().get("items", [])
+        if len(accounts) != 1 or accounts[0]["id"] != expected_channel:
+            raise ValueError("The connected channel differs from the approved project.")
+        status_body: dict[str, Any] = {"privacyStatus": privacy_status, "containsSyntheticMedia": synthetic}
         if scheduled_publish_at:
             status_body["privacyStatus"] = "private"
             status_body["publishAt"] = scheduled_publish_at
