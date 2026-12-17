@@ -15,3 +15,19 @@
 |Enhancement • services/shorts_service.py|Inspect extracted clip for standalone meaning.|Review hook and editorial continuity manually.|
 
 See TEST_REPORT and SECURITY_AUDIT for disposition. Source inspection alone does not establish runtime behavior.
+
+## Resolution
+
+Critical and high items have targeted fixes in 1cb2628. See SECURITY_AUDIT.md and TEST_REPORT.md for reproduction and remaining gaps. The scheduler swallowed task failures, which could leave failed work marked complete. Daily, weekly and monthly errors now enter the queue retry path. The queue failure test uses a missing active channel. Voice failures now stop processing. Template-only charts no longer insert fixed scores. A missing model triggers templates. Existing saved drafts are unchanged.
+
+|Priority and file|Check and impact|Disposition|
+|---|---|---|
+|High • video_renderer.py|Compare final SRT cue to embedded track. Shortest-stream mux removed the final sentence.|Fixed by removing truncation. Regression test checks caption duration with FFprobe.|
+|High • core/hardware.py|List encoders then request actual NVENC. Driver cannot satisfy bundled API.|Cached test encode and CPU selection verified. Driver support unresolved.|
+|High • competitor_service.py|Disconnect the network. Previously local guide ideas appeared as trend signals.|Removed fabricated trend rows and percentages. Offline fixture passes.|
+|Medium • providers/youtube.py|CSV without ID, duration or date. Old code inferred duration and date.|Stable ID and missing metadata handling tested. Full period reconciliation pending.|
+|Medium • services/learning_service.py|Review a mature video. Previous age buckets implied historical readings.|Cycle uses observed ages. Exact milestone scheduling pending.|
+|Medium • services/strategy_service.py|Inspect a recommendation before and after regeneration.|Removed constant priors from the active score. Only supported factors are weighted. Duplicate matching remains lexical.|
+|Low • tsconfig.tsbuildinfo|Run a dashboard build.|Cache untracked and ignored.|
+
+Tests deliberately use fake credentials, a labeled sample, simulated crashes and mocked provider responses. These are isolated from user data. Production template content still requires editorial review. See ROADMAP.md for open work.

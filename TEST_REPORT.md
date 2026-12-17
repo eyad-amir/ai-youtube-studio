@@ -1,37 +1,23 @@
-# AI YouTube Studio — Test & Verification Report
+# Verification report
 
-**Date**: 2026-12-17  
-**Environment**: Windows 11 (`10.0.26300`), Python `3.13.15`, Node `v26.14.0`, FFmpeg (`imageio-ffmpeg 0.8.2`)
+Local Windows run on 17 December 2026. Isolated checkout, clean Python 3.13 environment, FFprobe on PATH, independent test data. No owner channel activity.
 
-## 1. Automated Backend & End-to-End Test Suite (`pytest -v`)
+- **26 tests passed, zero failed in 43.58 s.** Backend statement coverage 72% (3,833 statements, 1,080 missed). YouTube provider 72%, publishing 65%, strategy 81%. One Starlette TestClient deprecation warning.
+- Clean setup.bat completed. start.bat returned a healthy listener on 127.0.0.1:8765, the second launch exited 1 and stop.bat exited 0. The browser-opening command was invoked. Edge smoke used a separate random loopback port.
+- Production TypeScript and Vite build passed. Large JavaScript bundle warning remains. Targeted Ruff F401/F821/F841 and formatting checks on tools and boundary tests passed.
+- Playwright on Edge opened all twelve pages, seeded labeled demonstration history, switched theme and direction, captured a 390-pixel mobile viewport and verified persisted data after a server restart. No captured page or console errors or HTTP error responses. This does not exhaust dialogs, controls or broken connection scenarios.
+- Real tests included a YouTube public feed, news headlines, SAPI, Edge TTS, FFmpeg, SQLite and credential wrapping. Mocked tests covered expired token refresh, unavailable Analytics, playlist pagination, malformed Ollama output and RSS caching. Synthetic data drives scoring and calendar checks. No approved account or live upload.
+- Regression work addressed a missing-ID CSV exception, arbitrary score constants, invalid callback state, unreported job failures, failed speech, changed approval packages and subtitle truncation. Queue crash recovery uses a simulated running row. The browser test also terminated a test backend and restarted it.
+- npm audit and pip-audit of the clean installed package list reported no known advisories. See SECURITY_AUDIT.md for scope. CI results are recorded separately.
 
-**Result**: **13 / 13 PASSED** (`34.79s`)
+## Render review
 
-| Test Module | Test Case | Status | Verified Coverage |
+Original showcase sampled at five-second intervals. FFprobe showed 1920×1080 H.264 at 47.63 s, AAC at 47.62 s and a subtitle stream ending at 44.56 s. Repeated slide text, camera instructions left on screen and a fixed four-number chart undermine the 100% technical score. FFmpeg peak was −21.3 dB. The replacement demos used original scripts, dedicated diagrams or original illustrated landscapes and external TTS. The revised mux preserved each final caption. Review was based on sampled frames and audio measurements. No human listening panel or native-speaker signoff.
+
+|Demo|Output|Audio / caption end|Editorial review|
 |---|---|---|---|
-| `test_api_integration.py` | `test_api_health_hardware_providers_and_frontend` | PASSED | FastAPI HTTP routes (`/api/system/health`, `/hardware`, `/providers`, `/api/automation/status`) + compiled React SPA serving at `/` |
-| `test_channel_and_audit.py` | `test_iso_duration_and_oauth_storage` | PASSED | ISO-8601 duration parsing & encrypted OAuth client config |
-| `test_channel_and_audit.py` | `test_studio_csv_import_and_missing_metrics_transparency` | PASSED | YouTube Studio CSV import (Impressions/CTR) & non-fabrication of missing Short CTR |
-| `test_channel_and_audit.py` | `test_channel_audit_and_memory` | PASSED | Labeled Demo mode, 14-video Channel Audit (Observed Facts vs Hypotheses), Channel Memory CRUD + retrieval |
-| `test_hardware_and_security.py` | `test_hardware_detection_and_profile` | PASSED | CPU/RAM/GPU/FFmpeg inspection & 4 GB VRAM profile recommendation |
-| `test_hardware_and_security.py` | `test_credential_vault_encryption` | PASSED | Fernet local encryption/decryption of OAuth client secrets |
-| `test_hardware_and_security.py` | `test_secret_redaction_and_untrusted_sanitization` | PASSED | Secret scrubbing from logs & prompt-injection filtering on untrusted text |
-| `test_hardware_and_security.py` | `test_filename_validation_and_disk_guard` | PASSED | Upload extension allowlist & free-disk-space safety guard |
-| `test_production_and_automation.py` | `test_end_to_end_video_and_shorts_production` | PASSED | Full 1920×1080 MP4 + extracted 1080×1920 Vertical Short + audio + SRT + QA (`ffprobe`) + Publishing Approval Gate |
-| `test_production_and_automation.py` | `test_arabic_thumbnails_and_asset_deduplication` | PASSED | 6× 1280×720 Arabic RTL thumbnails + heuristic disclaimer + SHA-256 asset dedup + unknown license copyright risk flag |
-| `test_production_and_automation.py` | `test_automation_job_persistence_and_crash_recovery` | PASSED | SQLite job persistence, crash recovery from checkpoint, Emergency Stop & Resume |
-| `test_strategy_and_competitors.py` | `test_strategy_clustering_and_recommendations` | PASSED | TF-IDF + K-Means clustering, 12-factor Opportunity Score, recommendation approval workflow |
-| `test_strategy_and_competitors.py` | `test_competitors_calendar_and_performance_learning` | PASSED | Public competitor gap analysis, 21-day Content Calendar, 24h/7d/30d Performance Learning loop |
+|Memory|1920×1080, 5.72 MiB|38.21 / 38.15 s|Egyptian comparison of two desktop RTX 3060 variants based on NVIDIA specifications. Units and source visible. Diagram pacing is slow and the purchase checklist could be more specific.|
+|Beacon|1920×1080, 4.32 MiB|28.42 / 28.37 s|Original fictional game story. Different tower lights support the plot. Repeated framing and limited character animation. No third-party gameplay.|
+|Short|1080×1920, 3.31 MiB|20.47 / 20.42 s|Readable stacked specifications. Timed selectable captions, no kinetic words. Some subtitle chunks need better line breaks.|
 
-## 2. Frontend Build Verification (`tsc -b && vite build`)
-
-- **Result**: **PASSED** (`6.02s`, zero TypeScript errors)
-- Output: `frontend/dist/index.html`, `dist/assets/index-*.css` (23.17 kB), `dist/assets/index-*.js` (640.02 kB / 178.58 kB gzip).
-
-## 3. Real End-to-End Video Showcase Benchmark
-
-- **Project ID**: `proj_52301da27b`
-- **Output MP4**: `data/projects/proj_52301da27b/final_video.mp4` (`5.48 MB`, 1920×1080 @ 30 FPS)
-- **Pipeline Wall-Clock Time**: `33.76 seconds` (Research → Script → Scenes → Voice → SRT → Ken Burns & Matplotlib Chart Render → Final Mux → 3 Thumbnails → Automated QA)
-- **Automated QA Result**: **PASSED (`100.0%`)**
-- **Note on Sandboxed Test Execution**: During offline sandboxed testing, FFmpeg gracefully fell back to CPU `libx264` and TTS fell back cleanly to `offline_synth_fallback`. When launched natively on Windows via `start.bat`, `edge-tts` (Egyptian Arabic & English), offline Windows SAPI, and NVIDIA NVENC (`h264_nvenc`) are directly available.
+Each delivery includes final_video.mp4, metadata.json, sources.json, script.txt, subtitles.srt, quality_report.json and thumbnails. The task-specific exports stay outside Git. Reproduce variants using tools/demos.py with a new destination and working online voices.

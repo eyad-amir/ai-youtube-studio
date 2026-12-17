@@ -23,7 +23,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: python -m pip install -r backend/requirements.txt coverage ruff playwright pip-audit
+      - run: python -m pip install -c backend/constraints-windows-py313.txt -r backend/requirements.txt coverage ruff playwright pip-audit
       - run: npm ci --prefix frontend
       - run: npm audit --prefix frontend --audit-level=high
       - run: npm run build --prefix frontend
@@ -33,5 +33,4 @@ jobs:
       - run: python -m coverage run --source=backend/app -m pytest backend/tests -q
       - run: python -m coverage report -m
       - run: python tools/browser_smoke.py
-      - run: pip-audit -r backend/requirements.txt
-
+      - run: pip-audit --no-deps --disable-pip -r backend/constraints-windows-py313.txt

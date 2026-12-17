@@ -1,44 +1,40 @@
 # AI YouTube Studio
 
-A local-first, **zero-cost**, autonomous YouTube channel management and video production operating system engineered specifically for Windows laptops with **4 GB VRAM** (verified on Intel Core i7-10850H, 32 GB RAM, NVIDIA Quadro T2000 Max-Q 4 GB VRAM).
+[![Studio checks](https://github.com/eyad-amir/ai-youtube-studio/actions/workflows/studio.yml/badge.svg)](https://github.com/eyad-amir/ai-youtube-studio/actions/workflows/studio.yml)
 
-AI YouTube Studio operates completely independently of Google Antigravity, Docker, or paid cloud subscriptions.
+A single-user Windows workspace for reviewing channel history, planning topics and rendering narrated drafts. Requires no development agent or paid API. Real Google account access and publishing still need owner acceptance testing.
 
-## Key Capabilities
+![Dashboard with sample analytics](docs/screenshots/dashboard.png)
 
-- **Official YouTube Channel Integration**: Secure Google OAuth 2.0 (Fernet-encrypted local tokens, minimal read-only scopes by default) + YouTube Data API v3 + YouTube Analytics API v2 + YouTube Studio CSV fallback (unlocking Impressions & CTR without fabricating missing data).
-- **Comprehensive Channel Audit**: Evaluates branding, upload consistency, age-normalized video velocity, Shorts vs Long-Form, niche consistency, sequel/revival candidates, and category verdicts — strictly separating **Observed Facts** from **Hypotheses** with confidence ratings.
-- **Intelligent Content Strategy Engine**: Automatic TF-IDF + K-Means video classification (never hardcodes a niche), configurable 12-factor Opportunity Score, ranked video ideas (`High Priority`, `Continue`, `Experiment`, `Reconsider`, `Low Priority`), and persistent editable **Channel Memory**.
-- **Competitor Intelligence & Trend Discovery**: Tracks public competitor channels & Atom RSS feeds, detects content gaps and title patterns, and pulls public trend signals without ever claiming private competitor analytics.
-- **Autonomous Content Calendar**: Goal-driven weekly/monthly plans across Long-Form & Shorts with status controls.
-- **Automated Video Production Studio**: Research & fact-checking (`sources.json` manifest, GPU/Egyptian pricing & gaming lore rules) → Multilingual Script Writer (Egyptian Arabic `ar-EG`, Modern Standard Arabic `ar-SA`, English `en`) → Scene Planner (6 extensible templates) → Modular TTS (Edge Neural TTS, offline Windows SAPI, Piper, Manual upload) → Synchronized SRT Subtitles → FFmpeg NVENC/x264 Renderer with Ken Burns motion, Matplotlib data charts, Arabic RTL text reshaping, and background music ducking → Playable 1920×1080 MP4 & 1080×1920 Vertical Shorts.
-- **Thumbnail Studio**: Generates 6 distinct 1280×720 thumbnail styles with Arabic RTL shaping and transparent readability heuristics (never misrepresented as predicted CTR).
-- **Asset Library**: SHA-256 deduplicated visual/audio storage with license provenance & copyright risk flagging.
-- **Automated QA & Publishing Gate**: FFprobe/FFmpeg stream, resolution, duration sync, black-frame, silence, clipping, SRT, source manifest, and license checks; explicit user approval required before uploading via official YouTube API.
-- **Persistent Automation & Continuous Learning**: SQLite job queue with stage checkpoints & crash recovery, sequential 4 GB VRAM-safe execution, batch video production, Daily/Weekly/Monthly schedules, Emergency Stop, and 24h/7d/30d post-publish performance learning.
-- **Modern Web Dashboard**: 12-module React + TypeScript + Tailwind UI with **Dark/Light Mode** and **English LTR / Arabic RTL**.
+## Install and start
 
-## Quick Start (Windows)
+Tested with Windows, 64-bit Python 3.13, npm, Node.js and Edge. Use a writable folder and allow space for Python, the dashboard build and video intermediates. CPU encoding works. FFmpeg is available through imageio-ffmpeg. Put FFprobe on PATH for independent stream durations.
 
 ```bat
 setup.bat
 start.bat
 ```
 
-`start.bat` launches the local FastAPI + React dashboard at `http://127.0.0.1:8765` (bound strictly to localhost). Stop anytime using `stop.bat`.
+Open http://127.0.0.1:8765 and stop with `stop.bat` after active work completes. The first setup uses the internet. Use one backend and one Windows account. For large projects set AIYT_PROJECTS_DIR and AIYT_ASSETS_DIR in .env to writable absolute folders on E before first launch. Saved settings take precedence. No files are migrated. Relative paths resolve at the repository root. Check for an older backend/data database before upgrading. See [troubleshooting](TROUBLESHOOTING.md).
 
-> **Storage Tip**: If your `C:` drive has limited free space, open **Settings → Storage Configuration** and point **Projects Storage Directory** to a larger drive (e.g., `E:\AIYouTubeStudio\projects`).
+## First production
 
-## Project Documentation
+1. Check the resource panel, storage folder and speech provider. Try the labeled sample or import a Studio table CSV. [Google setup](GOOGLE_OAUTH_SETUP.md) describes read-only sync.
+2. Open Channel Audit and Strategy. Inspect sample size, daily views and subscriber conversion. These are associations. Regenerate old recommendations after upgrading.
+3. Approve a topic before queuing production. Select narration language and review jobs in Automation Center. Scheduled tasks require the app to stay open. See [automation](docs/AUTOMATION_GUIDE.md).
+4. For editorial control start in Video Studio. Add source notes, review the draft, plan scenes, check licenses and choose a voice. Render, review captions, select a thumbnail and check QA. Automatic publishing stays disabled.
+5. Read [the workflow guide](USER_GUIDE.md) before any upload. The project needs a synchronized channel, a matching signed-in account, upload scope, QA and a fresh explicit approval.
 
-- [Architecture](ARCHITECTURE.md)
-- [Implementation Roadmap](ROADMAP.md)
-- [Hardware Compatibility & Resource Report](RESOURCE_REPORT.md)
-- [Architecture Decisions](DECISIONS.md)
-- [Known Issues & Limitations](KNOWN_ISSUES.md)
-- [Development Progress](PROGRESS.md)
-- [Test Report](TEST_REPORT.md)
-- [Google OAuth & YouTube API Setup](docs/GOOGLE_OAUTH_SETUP.md)
-- [Local AI Model Installation (4 GB VRAM)](docs/MODEL_INSTALLATION.md)
-- [Automation & Scheduling Guide](docs/AUTOMATION_GUIDE.md)
-- [Troubleshooting & User Manual](docs/TROUBLESHOOTING.md)
+![First launch](docs/screenshots/setup.png)
+
+## What runs locally
+
+React and FastAPI share one origin. SQLite stores history, project metadata, encrypted credentials and job checkpoints. Pillow, Matplotlib and FFmpeg produce media. See the [architecture diagram](ARCHITECTURE.md). Local Windows speech, manual audio and templates can work offline. Edge TTS sends narration to Microsoft. Online research, trends and YouTube use external services. Quotas, voice availability and licensing vary. [Ollama](MODEL_INSTALLATION.md) is optional.
+
+## Safety and limitations
+
+Keep the listener on loopback. Anyone with local process access can call the API. Keep data, backups, .env and exported projects private. Review all scripts, licenses and disclosures. A technical QA pass cannot verify editorial quality. Read [security](SECURITY_AUDIT.md), [limitations](KNOWN_ISSUES.md) and [verification](FEATURE_MATRIX.md).
+
+## Development
+
+Build the frontend first. From the repository root run `.venv\Scripts\python -m pytest backend/tests -q`. See [contributing](CONTRIBUTING.md), [test report](TEST_REPORT.md) and [roadmap](ROADMAP.md).

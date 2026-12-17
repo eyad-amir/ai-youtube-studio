@@ -1,14 +1,3 @@
-# YouTube API Quota & Data Availability Reference
+# API coverage
 
-## Supported Official APIs
-1. **YouTube Data API v3** (`youtube.readonly`, optional `youtube.upload`)
-   - Channel profile, branding, subscriber count, total views, uploads playlist, video metadata, duration, tags, likes, comments.
-   - Free tier daily quota: **10,000 units/day** (syncing 50 videos consumes ~5 units; uploading 1 video consumes ~1,600 units).
-2. **YouTube Analytics API v2** (`yt-analytics.readonly`)
-   - Watch time (`estimatedMinutesWatched`), average view duration, average percentage viewed, subscribers gained/lost.
-3. **YouTube Studio CSV Import (Fallback & Enrichment)**
-   - Unlocks video-level **Impressions**, **Impressions CTR %**, **Returning Viewers**, **New Viewers**, and **Estimated Revenue** when not exposed by API v2.
-   - AI YouTube Studio never fabricates missing API metrics — every metric records its origin (`youtube_data_api`, `youtube_analytics_api`, `studio_csv`, or `demo_sample`).
-
-## Competitor Data Policy
-Competitor analysis uses strictly public metadata (manual entry + public YouTube Atom RSS feeds `https://www.youtube.com/feeds/videos.xml?channel_id=...`, which consume **0 API quota units**). Private competitor analytics are never accessed or fabricated.
+Follow [Google setup](../GOOGLE_OAUTH_SETUP.md). Upload playlists and video details use paged requests. Analytics uses per-video rows with a reporting window of approximately one year. Report coverage can be partial. Views from the Data API are cumulative. Check actual quotas in the owning Cloud project. Studio CSV supplements missing CTR and impressions. The Reporting API, audience breakdowns and exact historical milestone reconstruction are outside the current implementation.
