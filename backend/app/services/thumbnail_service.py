@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import uuid
 import textwrap
 from pathlib import Path
 from typing import Any
@@ -17,7 +18,7 @@ THUMBNAIL_STYLES: dict[str, dict[str, Any]] = {
         "bg_left": (15, 23, 42),
         "bg_right": (88, 28, 135),
         "accent": (250, 204, 21),
-        "badge": "THE REAL TRUTH?",
+        "badge": "A CLOSER LOOK",
     },
     "comparison": {
         "label": "Comparison-Based",
@@ -31,7 +32,7 @@ THUMBNAIL_STYLES: dict[str, dict[str, Any]] = {
         "bg_left": (12, 10, 9),
         "bg_right": (69, 26, 3),
         "accent": (245, 158, 11),
-        "badge": "FULL STORY",
+        "badge": "STORY",
     },
     "minimalist": {
         "label": "Minimalist Editorial",
@@ -52,7 +53,7 @@ THUMBNAIL_STYLES: dict[str, dict[str, Any]] = {
         "bg_left": (6, 78, 59),
         "bg_right": (15, 23, 42),
         "accent": (45, 212, 191),
-        "badge": "VERIFIED DATA",
+        "badge": "BY THE NUMBERS",
     },
 }
 
@@ -115,6 +116,15 @@ class ThumbnailService:
                 c = tuple(int(left_c[i] + (right_c[i] - left_c[i]) * r_ratio) for i in range(3))
                 draw.line([(x, 0), (x, h)], fill=c)
 
+        if style == "cinematic" and not mascot_image_path:
+            # Original night landscape, kept outside the text safe area.
+            draw.ellipse((801,85,1151,435),fill="#ffdb9e")
+            draw.polygon([(610,520),(805,331),(876,404),(1000,275),(1280,482),(1280,720),(610,720)],fill="#643845")
+            draw.polygon([(480,720),(832,489),(946,535),(1280,375),(1280,720)],fill="#291e36")
+            draw.polygon([(684,720),(1030,580),(1280,650),(1280,720)],fill="#110f1a")
+            draw.ellipse((997,391,1039,436),fill="#110f1a")
+            draw.polygon([(995,433),(1036,433),(1070,575),(1046,565),(1050,628),(1030,628),(1015,547),(994,628),(976,628),(984,551),(950,574)],fill="#110f1a")
+
         # Optional reusable character/mascot overlay on right side
         if mascot_image_path and mascot_image_path.exists():
             try:
@@ -131,28 +141,42 @@ class ThumbnailService:
         elif style == "character_focus":
             draw.ellipse([810, 130, 1210, 530], outline=accent, width=8)
             draw.ellipse([850, 170, 1170, 490], fill=(30, 41, 59))
+            draw.ellipse((943,220,1077,354),fill=accent)
+            draw.chord((885,357,1135,562),180,360,fill=accent)
 
         # Badge pill
         badge = badge_override or spec["badge"]
         is_ar = has_arabic_chars(headline) or has_arabic_chars(subtext)
         badge_font = load_font(34, bold=True, arabic=has_arabic_chars(badge))
-        draw.rounded_rectangle([64, 56, 460, 124], radius=14, fill=accent)
+        badge_w = int(draw.textlength(shape_text(badge),font=badge_font)) + 48
+        draw.rounded_rectangle([64, 56, 64+badge_w, 124], radius=14, fill=accent)
         badge_color = (15, 23, 42) if sum(accent) > 380 else (255, 255, 255)
         draw.text((88, 70), shape_text(badge), fill=badge_color, font=badge_font)
 
         # Headline with bold dark drop shadow for mobile readability
         hl_font = load_font(84, bold=True, arabic=is_ar)
         lines = textwrap.wrap(headline.strip(), width=16 if is_ar else 18)[:3]
+        max_width = 700 if style in {"cinematic", "character_focus", "data_focused"} or mascot_image_path else 1120
+        for size in range(94, 34, -2):
+            hl_font = load_font(size, bold=True, arabic=is_ar)
+            if all(draw.textlength(shape_text(line), font=hl_font) <= max_width for line in lines):
+                break
         y = 175
         for ln in lines:
             shaped = shape_text(ln)
-            draw.text((70, y + 6), shaped, fill=(0, 0, 0), font=hl_font)
-            draw.text((64, y), shaped, fill=(255, 255, 255), font=hl_font)
+            x = 64 + max_width - draw.textlength(shaped,font=hl_font) if is_ar else 64
+            draw.text((x+6, y + 6), shaped, fill=(0, 0, 0), font=hl_font)
+            draw.text((x, y), shaped, fill=(255, 255, 255), font=hl_font)
             y += 102
 
         if subtext.strip():
             sub_font = load_font(42, bold=True, arabic=has_arabic_chars(subtext))
-            draw.text((66, min(y + 18, 560)), shape_text(subtext[:48]), fill=accent, font=sub_font)
+            subline = shape_text(subtext[:48])
+            for size in range(42, 17, -2):
+                sub_font=load_font(size,bold=True,arabic=has_arabic_chars(subtext))
+                if draw.textlength(subline,font=sub_font) <= max_width:
+                    break
+            draw.text((66, min(y + 18, 560)), subline, fill=accent, font=sub_font)
 
         if brand_name.strip():
             bf = load_font(28, bold=True, arabic=has_arabic_chars(brand_name))
@@ -188,14 +212,17 @@ class ThumbnailService:
             if a and Path(a["file_path"]).exists():
                 mascot_path = Path(a["file_path"])
 
-        chosen_styles = styles or list(THUMBNAIL_STYLES.keys())
+        chosen_styles = list(dict.fromkeys(styles or THUMBNAIL_STYLES))
+        if any(style not in THUMBNAIL_STYLES for style in chosen_styles):
+            raise ValueError("Unknown thumbnail style")
+        batch_id = uuid.uuid4().hex[:12]
         hl = (headline or proj["title"])[:54]
         lang = proj.get("language", "en")
         now = utc_now_iso()
         results: list[dict[str, Any]] = []
 
         for style in chosen_styles:
-            out_file = thumbs_dir / f"thumb_{style}_{int(len(results)+1)}.png"
+            out_file = thumbs_dir / f"thumb_{style}_{batch_id}.png"
             _, score, breakdown = self.generate_thumbnail_image(
                 out_path=out_file,
                 style=style,

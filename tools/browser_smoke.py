@@ -86,6 +86,34 @@ with (
                 nav.nth(i).click()
                 page.wait_for_timeout(400)
                 assert page.locator("main").inner_text().strip()
+            main = page.locator("main")
+            main.get_by_text("Backup SQLite DB", exact=True).click()
+            main.get_by_text("Database backed up to", exact=False).wait_for()
+            assert list((Path(root) / "DATA" / "backups").glob("*.db"))
+            nav.nth(1).click()
+            with page.expect_response(
+                lambda r: "/api/channel/audit/run" in r.url
+            ) as audit:
+                main.get_by_text("Run Fresh Channel Audit", exact=True).click()
+            assert audit.value.ok
+            main.get_by_text("Videos Audited", exact=True).wait_for()
+            nav.nth(2).click()
+            with page.expect_response(
+                lambda r: "/api/channel/analytics" in r.url and "fmt=short" in r.url
+            ) as filtered:
+                main.locator("select").first.select_option("short")
+            rows = filtered.value.json()["videos"]
+            assert rows and all(v["format"] == "short" for v in rows)
+            nav.nth(3).click()
+            main.get_by_text("Score components", exact=False).first.click()
+            main.get_by_text("historical performance", exact=False).first.wait_for()
+            nav.nth(9).click()
+            main.get_by_text("Pause", exact=True).click()
+            main.get_by_text("Resume", exact=True).click()
+            main.get_by_text("Pause", exact=True).wait_for()
+            print(
+                "Backup, audit, Shorts filter, score details and queue controls passed"
+            )
             nav.first.click()
             page.get_by_title("Toggle Dark / Light Mode").click()
             page.get_by_title("Toggle English LTR / Arabic RTL").click()
@@ -93,7 +121,7 @@ with (
             page.set_viewport_size({"width": 390, "height": 844})
             page.wait_for_timeout(600)
             page.screenshot(path=shots / "mobile.png")
-            print("Mobile width", page.locator("body").evaluate("e=>e.scrollWidth"))
+            assert page.locator("body").evaluate("e=>e.scrollWidth") <= 390
             browser.close()
         finally:
             server.terminate()

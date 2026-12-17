@@ -127,6 +127,11 @@ def test_arabic_thumbnails_and_asset_deduplication(test_db: Database, tmp_path: 
             assert im.size == (1280, 720)
         assert "NOT a predicted YouTube CTR" in v["heuristic_breakdown"]["disclaimer"]
 
+    with pytest.raises(ValueError,match="Unknown thumbnail style"):
+        ts.generate_variants_for_project(proj["id"],styles=["unrecognized"])
+    again = ts.generate_variants_for_project(proj["id"],styles=[variants[0]["style"]])
+    assert again[0]["file_path"] != variants[0]["file_path"]
+
     # Asset upload + SHA-256 duplicate detection + unknown license flagging
     assets = AssetService(test_db)
     sample_img = Path(variants[0]["file_path"])

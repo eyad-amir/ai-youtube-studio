@@ -27,7 +27,7 @@ The evidence column identifies the scope of each status.
 |Technical QA and approval gate|Partially working|Checksums, changed-package rejection, stream tests. Editorial and licensing reviews remain manual|
 |Queue, scheduler and recovery|Partially working|Paused, failed, recovered and approved batch tests. Long-running clock schedules and hard power loss untested|
 |Learning|Partially working|Sample snapshots label observed ages. Exact milestone data unavailable|
-|Dashboard|Partially working|All 12 pages, sample onboarding, restart, theme and RTL smoke. Translation and control coverage incomplete|
+|Dashboard|Partially working|All 12 pages, backup, audit, Shorts filter, scoring details, queue controls, restart, theme and RTL smoke. Translation and control coverage incomplete|
 |Assistant, series manager, comments, monetization and cost center|Missing|No verified implementation|
 |Autonomous publishing|Missing|Intentionally disabled. Owner approval mandatory|
-|CI|Implemented but untested|Check the latest remote run separately|
+|CI|Partially working|Windows workflow started on GitHub. Check the latest remote run separately|

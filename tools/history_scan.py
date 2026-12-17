@@ -13,18 +13,38 @@ secret = re.compile(
 )
 bad = []
 count = 0
-for entry in git("rev-list", "--objects", "--all").decode().splitlines():
-    oid, _, name = entry.partition(" ")
-    if not name or git("cat-file", "-t", oid).strip() != b"blob":
-        continue
-    count += 1
-    data = git("cat-file", "blob", oid)
-    if secret.search(data) or re.search(
-        r"(^|/)(\.env|\.keyfile|credentials\.json|client_secret.*\.json|token\.json|.*\.db)$",
-        name,
-        re.I,
-    ):
-        bad.append(name)
+entries = [
+    line.partition(" ")
+    for line in git("rev-list", "--objects", "--all").decode().splitlines()
+]
+with subprocess.Popen(
+    ["git", "cat-file", "--batch"], stdin=subprocess.PIPE, stdout=subprocess.PIPE
+) as reader:
+    for oid, _, name in entries:
+        if not name:
+            continue
+        reader.stdin.write((oid + "\n").encode())
+        reader.stdin.flush()
+        identity, kind, size = reader.stdout.readline().split()
+        data = reader.stdout.read(int(size))
+        if (
+            len(data) != int(size)
+            or reader.stdout.read(1) != b"\n"
+            or identity.decode() != oid
+        ):
+            raise RuntimeError("Incomplete Git object")
+        if kind != b"blob":
+            continue
+        count += 1
+        if secret.search(data) or re.search(
+            r"(^|/)(\.env|\.keyfile|credentials\.json|client_secret.*\.json|token\.json|.*\.db)$",
+            name,
+            re.I,
+        ):
+            bad.append(name)
+    reader.stdin.close()
+    if reader.wait():
+        raise RuntimeError("Git history read failed")
 print("Scanned", count, "reachable blobs. Flagged paths:", sorted(set(bad)))
 if bad:
     raise SystemExit(1)

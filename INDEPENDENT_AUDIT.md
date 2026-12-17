@@ -31,3 +31,7 @@ Critical and high items have targeted fixes in 1cb2628. See SECURITY_AUDIT.md an
 |Low • tsconfig.tsbuildinfo|Run a dashboard build.|Cache untracked and ignored.|
 
 Tests deliberately use fake credentials, a labeled sample, simulated crashes and mocked provider responses. These are isolated from user data. Production template content still requires editorial review. See ROADMAP.md for open work.
+
+## Thumbnail follow-up
+
+High priority in services/thumbnail_service.py. Style input was interpolated into output paths and repeated renders reused names. The service now accepts registered styles only and generates a separate identifier per batch. The Arabic variant test checks rejection and output preservation. At 320-pixel preview size the generic data badge made an unsupported implication for fiction. Story projects now request cinematic, character and minimalist treatments. Headline fitting uses measured width.

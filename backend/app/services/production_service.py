@@ -723,7 +723,7 @@ class ProductionService:
 
         if not proj["thumbnails"]:
             self.thumbnail_service.generate_variants_for_project(
-                project_id, styles=["curiosity", "comparison", "data_focused"]
+                project_id, styles=["cinematic", "character_focus", "minimalist"] if proj["template"] == "gaming_character_story" else ["curiosity", "comparison", "data_focused"]
             )
 
         qa = self.qa_service.run_qa(project_id)
